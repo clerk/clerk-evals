@@ -3,6 +3,7 @@ import {
   NEXTJS_QUICKSTART_HINT,
   cellKey,
   loadPromptPair,
+  parseArms,
   planCells,
   summarizeCells,
 } from './experiment'
@@ -17,6 +18,22 @@ describe('Next.js prompt A/B plan', () => {
     expect(cells.filter((cell) => cell.fixture === 'next15')).toHaveLength(20)
     expect(cells.filter((cell) => cell.fixture === 'next16')).toHaveLength(20)
     expect(cells.filter((cell) => cell.fixture === 'empty')).toHaveLength(20)
+  })
+
+  test('plans 30 cells when only the shared arm runs', () => {
+    const cells = planCells(5, ['shared'])
+    expect(cells).toHaveLength(30)
+    expect(new Set(cells.map(cellKey)).size).toBe(30)
+    expect(cells.every((cell) => cell.arm === 'shared')).toBe(true)
+    expect(cells.filter((cell) => cell.fixture === 'empty')).toHaveLength(10)
+  })
+
+  test('parses the arms option', () => {
+    expect(parseArms(undefined)).toEqual(['dedicated', 'shared'])
+    expect(parseArms('shared')).toEqual(['shared'])
+    expect(parseArms('shared,dedicated')).toEqual(['dedicated', 'shared'])
+    expect(() => parseArms('shared,other')).toThrow()
+    expect(() => parseArms('')).toThrow()
   })
 
   test('rejects invalid trial counts', () => {

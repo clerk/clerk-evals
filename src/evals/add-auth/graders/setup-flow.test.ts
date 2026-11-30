@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ranClerkInit } from './init-command'
+import { ranClerkInit, skipsDeclinedSkills } from './init-command'
 
 describe('add-auth init grader', () => {
   test('agent runs do not accept a command only mentioned in prose or source files', async () => {
@@ -17,5 +17,41 @@ describe('add-auth init grader', () => {
   test('text runs, which have no command channel, grade the response', async () => {
     expect(await ranClerkInit('Run `npx -y clerk@latest init` from the project root')).toBe(true)
     expect(await ranClerkInit('Install @clerk/nextjs and add the provider')).toBe(false)
+  })
+})
+
+// ADD_AUTH_EVAL_CONTEXT tells the agent the user declined Clerk's agent skills.
+describe('add-auth declined-skills grader', () => {
+  test('agent runs pass only when every init run skips skills', async () => {
+    expect(
+      await skipsDeclinedSkills('Done', {
+        executedCommands: ["/bin/zsh -lc 'npx -y clerk@latest init --no-skills'"],
+      }),
+    ).toBe(true)
+    expect(
+      await skipsDeclinedSkills('Done', { executedCommands: ['npx -y clerk@latest init'] }),
+    ).toBe(false)
+    expect(
+      await skipsDeclinedSkills('Done', {
+        executedCommands: ['npx -y clerk@latest init', 'npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(false)
+  })
+
+  test('agent runs fail when init never ran, even if the response mentions the flag', async () => {
+    expect(
+      await skipsDeclinedSkills('Run npx -y clerk@latest init --no-skills', {
+        executedCommands: ['npx -y clerk@latest init --help'],
+      }),
+    ).toBe(false)
+  })
+
+  test('text runs grade the init command in the response', async () => {
+    expect(
+      await skipsDeclinedSkills('Run `npx -y clerk@latest init --no-skills` from the project root'),
+    ).toBe(true)
+    expect(await skipsDeclinedSkills('Run `npx -y clerk@latest init` from the project root')).toBe(
+      false,
+    )
   })
 })

@@ -50,7 +50,21 @@ export function assertFullSha(value: string): void {
   }
 }
 
-export function planCells(runs: number): Cell[] {
+/**
+ * Parses `--arms`, a comma-separated subset of ARMS. Returns ARMS order so plans and records
+ * don't depend on how the option was written.
+ */
+export function parseArms(value: string | undefined): Arm[] {
+  if (value === undefined) return [...ARMS]
+  const requested = value.split(',').map((arm) => arm.trim())
+  const unknown = requested.filter((arm) => !(ARMS as readonly string[]).includes(arm))
+  if (unknown.length || !requested.some(Boolean)) {
+    throw new Error(`--arms must list one or more of: ${ARMS.join(', ')}`)
+  }
+  return ARMS.filter((arm) => requested.includes(arm))
+}
+
+export function planCells(runs: number, arms: readonly Arm[] = ARMS): Cell[] {
   if (!Number.isSafeInteger(runs) || runs < 1) {
     throw new Error('--runs must be a positive integer')
   }
@@ -60,7 +74,7 @@ export function planCells(runs: number): Cell[] {
     for (const fixture of FIXTURES) {
       for (let trial = 1; trial <= runs; trial++) {
         // Interleave A and B to avoid comparing different times of day or CLI versions.
-        for (const arm of trial % 2 === 0 ? [...ARMS].reverse() : ARMS) {
+        for (const arm of trial % 2 === 0 ? [...arms].reverse() : arms) {
           cells.push({ agent, fixture, trial, arm })
         }
       }

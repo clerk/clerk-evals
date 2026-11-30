@@ -23,6 +23,7 @@ import {
   FIXTURES,
   cellKey,
   loadPromptPair,
+  parseArms,
   planCells,
   summarizeCells,
   type Arm,
@@ -38,6 +39,8 @@ type ExperimentRecord = {
   agentModels: Record<AgentType, string>
   agentVersions: Record<AgentType, string>
   runsPerCell: number
+  /** Arms this run plans. Records written before `--arms` existed ran both. */
+  arms?: Arm[]
   startedAt: string
   results: CellResult[]
   /** All claim files ever captured, including attempts later replaced by --resume. */
@@ -52,6 +55,7 @@ const { values } = parseArgs({
     'claude-model': { type: 'string' },
     'codex-model': { type: 'string' },
     runs: { type: 'string' },
+    arms: { type: 'string' },
     output: { type: 'string' },
     resume: { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
@@ -105,6 +109,9 @@ function assertResumeMatches(existing: ExperimentRecord, expected: ExperimentRec
   for (const field of ['docsSha', 'cliVersion', 'runsPerCell'] as const) {
     if (existing[field] !== expected[field]) throw new Error(`Cannot resume: ${field} changed`)
   }
+  if (JSON.stringify(existing.arms ?? ARMS) !== JSON.stringify(expected.arms ?? ARMS)) {
+    throw new Error('Cannot resume: arms changed')
+  }
   for (const field of ['promptHashes', 'agentModels', 'agentVersions'] as const) {
     if (JSON.stringify(existing[field]) !== JSON.stringify(expected[field])) {
       throw new Error(`Cannot resume: ${field} changed`)
@@ -123,7 +130,8 @@ if (
   )
 }
 const runs = values.runs ? Number(values.runs) : 5
-const cells = planCells(runs)
+const arms = parseArms(values.arms)
+const cells = planCells(runs, arms)
 const output = path.resolve(values.output ?? 'nextjs-prompt-ab-results.json')
 const docsSha = values['docs-sha']
 const prompts = loadPromptPair(docsSha, path.resolve(values['docs-repo']))
@@ -144,6 +152,7 @@ const expected: ExperimentRecord = {
   agentModels,
   agentVersions,
   runsPerCell: runs,
+  arms,
   startedAt: new Date().toISOString(),
   results: [],
   claimFiles: [],
@@ -153,7 +162,7 @@ console.log(`Pinned Docs: ${docsSha}`)
 console.log(`Pinned prompt hashes: ${JSON.stringify(expected.promptHashes)}`)
 console.log(`Current clerk@latest: ${cliVersion}`)
 console.log(
-  `Plan: ${cells.length} runs across ${AGENTS.length} agents, ${FIXTURES.length} fixtures, and ${ARMS.length} prompts`,
+  `Plan: ${cells.length} runs across ${AGENTS.length} agents, ${FIXTURES.length} fixtures, and ${arms.length} prompt${arms.length === 1 ? '' : 's'} (${arms.join(', ')})`,
 )
 
 if (values['dry-run']) process.exit(0)
@@ -361,20 +370,15 @@ for (const cell of cells) {
 
 for (const agent of AGENTS) {
   for (const fixture of FIXTURES) {
-    const dedicated = summarizeCells(
-      record.results.filter(
-        (result) =>
-          result.agent === agent && result.fixture === fixture && result.arm === 'dedicated',
-      ),
-    )
-    const shared = summarizeCells(
-      record.results.filter(
-        (result) => result.agent === agent && result.fixture === fixture && result.arm === 'shared',
-      ),
-    )
-    console.log(
-      `${agent}/${fixture}: dedicated=${JSON.stringify(dedicated)} shared=${JSON.stringify(shared)}`,
-    )
+    const summaries = arms.map((arm) => {
+      const summary = summarizeCells(
+        record.results.filter(
+          (result) => result.agent === agent && result.fixture === fixture && result.arm === arm,
+        ),
+      )
+      return `${arm}=${JSON.stringify(summary)}`
+    })
+    console.log(`${agent}/${fixture}: ${summaries.join(' ')}`)
   }
 }
 console.log(`Results: ${output}`)

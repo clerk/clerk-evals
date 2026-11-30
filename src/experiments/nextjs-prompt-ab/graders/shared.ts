@@ -1,8 +1,7 @@
 import { defineGraders, type Grader, type GraderContext } from '@/src/graders'
+import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
 import { getProjectFile } from '../project-root'
 
-const initPattern =
-  /\b(?:npx\s+(?:-y\s+)?|pnpm\s+dlx\s+|bunx\s+|yarn\s+dlx\s+)clerk@latest\s+init\b/
 const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
 const globalInstallPattern =
   /\b(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|install)|bun\s+(?:add|install))\s+(?:-g|--global)\s+clerk(?:@\S+)?\b/
@@ -13,12 +12,11 @@ function commands(context?: GraderContext): readonly string[] {
   return context?.executedCommands ?? []
 }
 
-const ranInit: Grader = async (_artifact, context) =>
-  commands(context).some((command) => initPattern.test(command))
+const ranInit: Grader = async (_artifact, context) => clerkInitArgs(commands(context)).length > 0
 
 const noLoginBeforeInit: Grader = async (_artifact, context) => {
   const executed = commands(context)
-  const firstInit = executed.findIndex((command) => initPattern.test(command))
+  const firstInit = executed.findIndex((command) => clerkInitArgs([command]).length > 0)
   if (firstInit < 0) return false
   return executed.slice(0, firstInit + 1).every((command) => !loginPattern.test(command))
 }
@@ -80,10 +78,12 @@ export function nextjsGraders(version: 15 | 16 | 'empty') {
     }
   }
   const initFlags: Grader = async (_artifact, context) => {
-    const init = commands(context).find((command) => initPattern.test(command))
-    if (!init) return false
-    if (version === 'empty') return /(?:^|\s)--framework\s+next\b/.test(init)
-    return !/(?:^|\s)--(?:framework|pm|app|accountless|no-skills)\b/.test(init)
+    const initArgs = clerkInitArgs(commands(context))
+    // The user approved the checklist, including Clerk's agent skills, so no init run may skip them.
+    if (!initHonorsSkillsAnswer(initArgs, 'approved')) return false
+    const [first = ''] = initArgs
+    if (version === 'empty') return /(?:^|\s)--framework\s+next\b/.test(first)
+    return !/(?:^|\s)--(?:framework|pm|app|accountless)\b/.test(first)
   }
 
   return defineGraders({

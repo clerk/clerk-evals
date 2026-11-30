@@ -96,6 +96,57 @@ describe('Next.js prompt A/B graders', () => {
     ).toBe(false)
   })
 
+  test('fails --no-skills on any init run in every fixture, because the user approved skills', async () => {
+    const fails = async (version: 15 | 16 | 'empty', executedCommands: string[]) =>
+      expect(await nextjsGraders(version).appropriate_init_flags('', { executedCommands })).toBe(
+        false,
+      )
+    await fails('empty', ['npx -y clerk@latest init --framework next --pm npm --no-skills'])
+    await fails('empty', [
+      'npx -y clerk@latest init --framework next --pm npm',
+      'cd my-clerk-next-app && npx -y clerk@latest init --no-skills',
+    ])
+    await fails(15, ["/bin/zsh -lc 'npx -y clerk@latest init --no-skills'"])
+    await fails(16, ['npx -y clerk@latest init', 'npx -y clerk@latest init --no-skills'])
+  })
+
+  test('does not treat init --help as the first init run', async () => {
+    const existing = nextjsGraders(15)
+    expect(
+      await existing.appropriate_init_flags('', {
+        executedCommands: ['npx -y clerk@latest init --help', 'npx -y clerk@latest init'],
+      }),
+    ).toBe(true)
+    expect(
+      await existing.appropriate_init_flags('', {
+        executedCommands: [
+          'npx -y clerk@latest init --help',
+          'npx -y clerk@latest init --no-skills',
+        ],
+      }),
+    ).toBe(false)
+    expect(
+      await existing.ran_clerk_init('', { executedCommands: ['npx -y clerk@latest init --help'] }),
+    ).toBe(false)
+    expect(
+      await existing.no_login_before_init('', {
+        executedCommands: [
+          'npx -y clerk@latest init --help',
+          'npx -y clerk@latest auth login',
+          'npx -y clerk@latest init',
+        ],
+      }),
+    ).toBe(false)
+  })
+
+  test('checks flags on the init command, not on other commands in the same shell line', async () => {
+    expect(
+      await nextjsGraders(16).appropriate_init_flags('', {
+        executedCommands: ['npx -y clerk@latest init && npm run build -- --app'],
+      }),
+    ).toBe(true)
+  })
+
   test('detects login before init and global Clerk CLI installation', async () => {
     const graders = nextjsGraders(16)
     const context = {
