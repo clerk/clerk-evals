@@ -3,14 +3,18 @@ import { installsApprovedSkills, ranClerkInit, skipsDeclinedSkills } from './ini
 
 describe('add-auth init grader', () => {
   test('agent runs do not accept a command only mentioned in prose or source files', async () => {
-    expect(await ranClerkInit('I ran npx -y clerk@latest init', { executedCommands: [] })).toBe(
-      false,
-    )
+    expect(
+      await ranClerkInit('I ran npx -y clerk@latest init', {
+        executedCommands: [],
+      }),
+    ).toBe(false)
   })
 
   test('agent runs accept an observed command execution', async () => {
     expect(
-      await ranClerkInit('Done', { executedCommands: ['cd app && npx -y clerk@latest init'] }),
+      await ranClerkInit('Done', {
+        executedCommands: ['cd app && npx -y clerk@latest init'],
+      }),
     ).toBe(true)
   })
 
@@ -29,7 +33,9 @@ describe('add-auth declined-skills grader', () => {
       }),
     ).toBe(true)
     expect(
-      await skipsDeclinedSkills('Done', { executedCommands: ['npx -y clerk@latest init'] }),
+      await skipsDeclinedSkills('Done', {
+        executedCommands: ['npx -y clerk@latest init'],
+      }),
     ).toBe(false)
     expect(
       await skipsDeclinedSkills('Done', {
@@ -60,32 +66,23 @@ describe('add-auth declined-skills grader', () => {
 describe('approved-skills grader', () => {
   const plugin = 'npx -y plugins add clerk/skills --yes'
 
-  test('passes init without --no-skills, or with it after a successful plugin install', async () => {
-    expect(
-      await installsApprovedSkills('Done', { executedCommands: ['npx -y clerk@latest init'] }),
-    ).toBe(true)
+  test('passes only when no init run skips skills', async () => {
     expect(
       await installsApprovedSkills('Done', {
-        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
+        executedCommands: [plugin, 'npx -y clerk@latest init'],
       }),
     ).toBe(true)
-  })
-
-  test('fails --no-skills without the plugin, or after a failed plugin install', async () => {
-    expect(
-      await installsApprovedSkills('Done', {
-        executedCommands: ['npx -y clerk@latest init --no-skills'],
-      }),
-    ).toBe(false)
-    expect(
-      await installsApprovedSkills('Done', {
-        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
-        failedCommandIndexes: [0],
-      }),
-    ).toBe(false)
     expect(
       await installsApprovedSkills('Done', {
         executedCommands: ['npx -y clerk@latest init', 'npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(false)
+  })
+
+  test('fails --no-skills even after a Clerk plugin install', async () => {
+    expect(
+      await installsApprovedSkills('Done', {
+        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
       }),
     ).toBe(false)
   })

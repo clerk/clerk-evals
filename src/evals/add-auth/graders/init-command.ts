@@ -1,5 +1,5 @@
 import type { GraderContext } from '@/src/graders'
-import { clerkInitRuns, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
+import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
 
 const CLERK_INIT = /\bnpx\s+(?:-y\s+)?clerk@latest\s+init\b/
 
@@ -12,11 +12,8 @@ export async function ranClerkInit(response: string, context?: GraderContext): P
   return commands ? commands.some((command) => CLERK_INIT.test(command)) : CLERK_INIT.test(response)
 }
 
-function initRuns(response: string, context?: GraderContext) {
-  return clerkInitRuns(
-    context?.executedCommands ?? response.split('\n'),
-    context?.failedCommandIndexes,
-  )
+function initArgs(response: string, context?: GraderContext) {
+  return clerkInitArgs(context?.executedCommands ?? response.split('\n'))
 }
 
 /**
@@ -27,16 +24,16 @@ export async function skipsDeclinedSkills(
   response: string,
   context?: GraderContext,
 ): Promise<boolean> {
-  return initHonorsSkillsAnswer(initRuns(response, context), 'declined')
+  return initHonorsSkillsAnswer(initArgs(response, context), 'declined')
 }
 
 /**
- * SKILLS_APPROVED_EVAL_CONTEXT says the user approved Clerk's agent skills, so a `clerk init` run
- * may pass `--no-skills` only after the Clerk plugin, which bundles them, installed.
+ * SKILLS_APPROVED_EVAL_CONTEXT says the user approved Clerk's agent skills, so no `clerk init` run
+ * may pass `--no-skills`, even after a Clerk plugin install. A duplicate skills install is fine.
  */
 export async function installsApprovedSkills(
   response: string,
   context?: GraderContext,
 ): Promise<boolean> {
-  return initHonorsSkillsAnswer(initRuns(response, context), 'approved')
+  return initHonorsSkillsAnswer(initArgs(response, context), 'approved')
 }

@@ -1,5 +1,5 @@
 import { defineGraders, type Grader, type GraderContext } from '@/src/graders'
-import { clerkInitArgs, clerkInitRuns, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
+import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
 import { getProjectFile } from '../project-root'
 
 const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
@@ -84,11 +84,10 @@ export function nextjsGraders(version: 15 | 16 | 'empty', skills: SkillsAnswer =
     }
   }
   const initFlags: Grader = async (_artifact, context) => {
-    const runs = clerkInitRuns(commands(context), context?.failedCommandIndexes)
-    // Approved: an init run may skip skills only after the Clerk plugin, which bundles them,
-    // installed. Declined: every init run must skip them.
-    if (!initHonorsSkillsAnswer(runs, skills)) return false
-    const first = runs[0]?.args ?? ''
+    const initArgs = clerkInitArgs(commands(context))
+    // Approved: no init run may skip skills. Declined: every init run must skip them.
+    if (!initHonorsSkillsAnswer(initArgs, skills)) return false
+    const [first = ''] = initArgs
     if (version === 'empty') return /(?:^|\s)--framework\s+next\b/.test(first)
     return !/(?:^|\s)--(?:framework|pm|app|accountless)\b/.test(first)
   }

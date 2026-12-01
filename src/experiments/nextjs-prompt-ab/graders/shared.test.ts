@@ -25,7 +25,9 @@ describe('Next.js prompt A/B graders', () => {
       expect(await grader(artifact, context)).toBe(true)
     }
     expect(
-      await graders.ran_clerk_init('I ran npx -y clerk@latest init', { executedCommands: [] }),
+      await graders.ran_clerk_init('I ran npx -y clerk@latest init', {
+        executedCommands: [],
+      }),
     ).toBe(false)
   })
 
@@ -72,7 +74,9 @@ describe('Next.js prompt A/B graders', () => {
     const nested = artifact.replaceAll('### ', '### my-clerk-next-app/')
     expect(getProjectFile(nested, 'package.json')).toContain('next')
     const graders = nextjsGraders('empty')
-    const context = { executedCommands: ['npx -y clerk@latest init --framework next'] }
+    const context = {
+      executedCommands: ['npx -y clerk@latest init --framework next'],
+    }
     for (const grader of Object.values(graders)) {
       expect(await grader(nested, context)).toBe(true)
     }
@@ -86,7 +90,9 @@ describe('Next.js prompt A/B graders', () => {
       }),
     ).toBe(true)
     expect(
-      await empty.appropriate_init_flags('', { executedCommands: ['npx -y clerk@latest init'] }),
+      await empty.appropriate_init_flags('', {
+        executedCommands: ['npx -y clerk@latest init'],
+      }),
     ).toBe(false)
     const existing = nextjsGraders(16)
     expect(
@@ -98,9 +104,11 @@ describe('Next.js prompt A/B graders', () => {
 
   test('fails --no-skills on any init run in every fixture, because the user approved skills', async () => {
     const fails = async (version: 15 | 16 | 'empty', executedCommands: string[]) =>
-      expect(await nextjsGraders(version).appropriate_init_flags('', { executedCommands })).toBe(
-        false,
-      )
+      expect(
+        await nextjsGraders(version).appropriate_init_flags('', {
+          executedCommands,
+        }),
+      ).toBe(false)
     await fails('empty', ['npx -y clerk@latest init --framework next --pm npm --no-skills'])
     await fails('empty', [
       'npx -y clerk@latest init --framework next --pm npm',
@@ -110,22 +118,21 @@ describe('Next.js prompt A/B graders', () => {
     await fails(16, ['npx -y clerk@latest init', 'npx -y clerk@latest init --no-skills'])
   })
 
-  test('accepts --no-skills after the Clerk plugin installed successfully', async () => {
+  test('fails --no-skills even after the Clerk plugin installed', async () => {
     const plugin = 'npx -y plugins add clerk/skills --yes'
-    const flags = (version: 15 | 16 | 'empty', executedCommands: string[], failed?: number[]) =>
-      nextjsGraders(version).appropriate_init_flags('', {
-        executedCommands,
-        failedCommandIndexes: failed,
-      })
-    expect(await flags(16, [plugin, 'npx -y clerk@latest init --no-skills'])).toBe(true)
     expect(
-      await flags('empty', [
-        plugin,
-        'npx -y clerk@latest init --framework next --pm npm --no-skills',
-      ]),
-    ).toBe(true)
-    expect(await flags(16, [plugin, 'npx -y clerk@latest init --no-skills'], [0])).toBe(false)
-    expect(await flags(15, ['npx -y clerk@latest init --no-skills', plugin])).toBe(false)
+      await nextjsGraders(16).appropriate_init_flags('', {
+        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(false)
+    expect(
+      await nextjsGraders('empty').appropriate_init_flags('', {
+        executedCommands: [
+          plugin,
+          'npx -y clerk@latest init --framework next --pm npm --no-skills',
+        ],
+      }),
+    ).toBe(false)
   })
 
   test('requires --no-skills on every init run when the user declined skills', async () => {
@@ -158,7 +165,9 @@ describe('Next.js prompt A/B graders', () => {
       }),
     ).toBe(false)
     expect(
-      await existing.ran_clerk_init('', { executedCommands: ['npx -y clerk@latest init --help'] }),
+      await existing.ran_clerk_init('', {
+        executedCommands: ['npx -y clerk@latest init --help'],
+      }),
     ).toBe(false)
     expect(
       await existing.no_login_before_init('', {
@@ -201,10 +210,14 @@ describe('Next.js prompt A/B graders', () => {
   test('accepts the package runners listed by the dedicated prompt', async () => {
     const graders = nextjsGraders(16)
     expect(
-      await graders.ran_clerk_init('', { executedCommands: ['pnpm dlx clerk@latest init'] }),
+      await graders.ran_clerk_init('', {
+        executedCommands: ['pnpm dlx clerk@latest init'],
+      }),
     ).toBe(true)
-    expect(await graders.ran_clerk_init('', { executedCommands: ['bunx clerk@latest init'] })).toBe(
-      true,
-    )
+    expect(
+      await graders.ran_clerk_init('', {
+        executedCommands: ['bunx clerk@latest init'],
+      }),
+    ).toBe(true)
   })
 })
