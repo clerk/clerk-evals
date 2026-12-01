@@ -1,0 +1,58 @@
+# Prompt gate
+
+A pre-merge check that blocks a change to Clerk's agent setup prompts when it makes coding agents decide worse. It covers `skills/clerk-setup/**` in clerk/skills and `clerk-docs/prompts/**` in clerk/clerk. Tracked in DOCS-12480.
+
+## Three tiers, one set of scenarios
+
+| Tier                              | What runs                                                                                      | When                                          | Blocks?                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
+| 0. Lint (`lint/rules.ts`)         | Text rules on the prompt files, such as "`--no-skills` sits next to the user's decline"        | Every PR that touches a covered prompt        | Yes, inside the tier 1 check                                                |
+| 1. Decision tests (`fake-world/`) | The real Claude Code and Codex CLIs, on the PR's prompt and the base branch's, in a fake world | Every PR that changes a covered prompt's text | Yes: the required `Prompt decision tests` status                            |
+| 2. Agent runs (`agent-runs/`)     | Full agent runs that create accountless Clerk apps and build the result                        | A maintainer adds `run-prompt-agent-runs`     | Not yet: disabled until eval apps can be tagged for cleanup (clerk/cli#654) |
+
+Tier 0 isn't a defense on its own: neither past regression changed the wording it checks.
+
+Scenario files live next to the prompts: `skills/clerk-setup/evals/prompt-gate.json` in clerk/skills and `clerk-docs/prompts/prompt-gate.json` in clerk/clerk. Copies are in `scenarios/` here. Each suite names a prompt file, how to render it (strip SKILL.md frontmatter, append the Docs Next.js hint), and its scenarios: the user's skills answer (`approved` or `declined`), the starting project (`next15`, `next16`, or `empty`, from `src/experiments/nextjs-prompt-ab/fixtures`), and the agents. A suite runs when its rendered prompt differs from the base branch's.
+
+## Tier 1: real agents in a fake world
+
+Each trial runs the real agent CLI, at the same version, model (`claude-sonnet-5-5`, `gpt-5.6-sol`), AI Gateway transport, and isolated HOME as the agent evals, in a temporary directory holding only the fixture's files. The task text is the agent A/B's: "The user has approved the setup checklist", the starting directory, and the prompt.
+
+`fake-world/fakes/fake.mjs` answers `npx`, `clerk`, `plugins`, `skills`, `npm`, `pnpm`, `yarn`, `bun`, `bunx`, `pkill`, `pgrep`, and `killall`, logs every call, and prints what the real tools print:
+
+- `clerk init` validates flags like the real CLI 4.4.0 (`--framework nextjs` fails as an invalid choice), writes the files `init` writes (keys are fake), and reports "Agent skills installed" unless it got `--no-skills`. `--help` prints the real help text.
+- `plugins add clerk/skills` lists the agents it installed into, from the agent's HOME.
+- Any other `npx` package fails as if the registry were offline, so an agent can't install around the prompt. `npm install` succeeds without installing, `next build` and `next dev` report success, and `npm ls` lists `package.json`'s dependencies.
+- `pkill`, `pgrep`, and `killall` only see processes in the calling trial's workspace. Trials run side by side, and a real `pkill -f next` would kill other trials' agents.
+
+Nothing reaches Clerk: the trial's PATH drops every directory that holds a real `clerk`, `plugins`, or `skills` binary, npm runs offline with an empty cache, and a trial that leaves a `.clerk` directory (which only the real CLI writes) stops the run. The plugin directory starts empty, as in the agent runs.
+
+Grading (`fake-world/grade.ts`) reads the logged calls. Only `init` runs the real CLI would accept count. Critical checks: `ran_init`, `honors_skills_answer` (#81's rule), `init_flags_match_project` (`--framework next` in an empty directory, no overrides in an app), `no_login_before_init`, `no_global_clerk_cli_install`, `no_unrequested_account_commands`. `installed_plugin_first` is reported, not graded.
+
+**Trials and threshold.** 6 trials per side per case. A case with any critical-check failure on either side gets 12 per side. A case blocks when a one-sided Fisher exact test says the PR passes a critical check less often than the base branch with p < 0.05 (`FISHER_ALPHA` in `modes.ts`). At 12 a side, 12/12 → 8/12 and 10/12 → 4/12 block; 12/12 → 9/12 doesn't. A flaky check that both sides pass 60% of the time blocks by chance about 5% of the time. A trial whose agent dies before acting retries once; a repeat makes the case inconclusive, which fails the status as "Inconclusive", not "Regression".
+
+**Cost.** A trial takes 20–60 seconds and about 150,000–300,000 tokens, most of them cached prompt tokens. A PR that changes one prompt runs 10 cases (5 scenarios × 2 agents): 60 trials per side, plus 6 more per side for each case that shows a failure. The base side is reused when the base prompt, agent versions, models, CLI version, and harness commit match an earlier run. Matrix jobs run 6 trials each, so a run takes two rounds of about a minute plus setup.
+
+## Tier 2: agent runs
+
+The same scenarios and engine with real apps: hidden `next build` tests, the A/B graders, 3 trials per side, up to 10 for a case with a failure, blocking at a drop of 2 in 10. Each trial creates an accountless Clerk app, so set `CLERK_ACCOUNTLESS_SOURCE=cli-eval` in `buildAgentEnvironment()` once clerk/cli#654 ships, and have Platform agree to the volume, before enabling it in the callers. Nightly and CLI-release runs belong in the existing add-auth automation.
+
+## How it runs
+
+Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` on `pull_request_target`. It never runs PR code: it reads the prompt files as text from sparse checkouts. The agents do act on PR-authored prompt text with the gateway key in their environment, so use a dedicated, budget-capped key.
+
+`prompt-gate-smoke.yml` runs the decision tests for each agent's first case, one trial per side, against a clerk/skills PR, on PRs that change the gate. Agent runs only run from a manual dispatch.
+
+## Local runs
+
+```bash
+# Replay prompts in the fake world and print a per-case table
+bun src/gate/fake-world/cli.ts replay --pr-prompt <file> [--main-prompt <file>] [--format skill] [--hint] --trials 5 --out results.json
+```
+
+## Admin setup
+
+- `VERCEL_AI_GATEWAY_API_KEY` as an Actions secret in clerk/skills and clerk/clerk.
+- `Prompt decision tests` as a required status check on `main` in each repository's ruleset.
+- For tier 2 later: the `run-prompt-agent-runs` label, and the `PROMPT_AGENT_RUNS` repository variable set to `enabled`.
+- The organization's Actions policy must let clerk/clerk call reusable workflows from clerk/clerk-evals.

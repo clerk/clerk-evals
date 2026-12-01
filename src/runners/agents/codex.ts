@@ -163,6 +163,7 @@ async function execCodex(
   model: string,
   allowNetwork: boolean,
   mcpServerUrl?: string,
+  extraEnv?: Record<string, string>,
 ): Promise<AgentExecResult> {
   const startTime = Date.now()
 
@@ -185,7 +186,7 @@ async function execCodex(
 
     const proc = spawn(executablePath, args, {
       cwd: workDir,
-      env: buildAgentEnvironment('codex', envPath, homeDir),
+      env: buildAgentEnvironment('codex', envPath, homeDir, undefined, extraEnv),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -276,6 +277,7 @@ export default async function exec({
   onWorkspaceReady,
   preserveWorkspace = false,
   allowNetwork = false,
+  extraEnv,
 }: AgentRunnerArgs): Promise<RunnerResult> {
   if (!executablePath) {
     return { ok: false as const, error: 'executablePath is required but was not provided' }
@@ -343,6 +345,7 @@ export default async function exec({
       model,
       allowNetwork,
       mcpConfig?.enabled ? mcpConfig.serverUrl : undefined,
+      extraEnv,
     )
 
     await onWorkspaceReady?.(workDir, result)

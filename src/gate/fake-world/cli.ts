@@ -1,0 +1,136 @@
+/**
+ * Tier 1 v2: real agent CLIs in a fake world. Replays prompts and reports decisions per cell.
+ *
+ *   bun src/gate/fake-world/cli.ts replay --pr-prompt F [--main-prompt F] [--format skill|text]
+ *     [--hint] [--agents claude-code,codex] [--fixtures next15,next16,empty] [--skills approved]
+ *     [--trials 5] [--concurrency 10] --out results.json
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { renderPrompt } from '../scenarios'
+import { NEXTJS_QUICKSTART_HINT, type Fixture } from '@/src/experiments/nextjs-prompt-ab/experiment'
+import { requireGatewayCredential } from '@/src/gateway'
+import type { AgentType } from '@/src/interfaces/agent'
+import { CRITICAL, type Decisions } from './grade'
+import { runTrial, type TrialResult } from './trial'
+
+const [command, ...rest] = Bun.argv.slice(2)
+const { values } = parseArgs({
+  args: rest,
+  options: {
+    'pr-prompt': { type: 'string' },
+    'main-prompt': { type: 'string' },
+    format: { type: 'string', default: 'text' },
+    hint: { type: 'boolean', default: false },
+    agents: { type: 'string', default: 'claude-code,codex' },
+    fixtures: { type: 'string', default: 'next15,next16,empty' },
+    skills: { type: 'string', default: 'approved' },
+    trials: { type: 'string', default: '5' },
+    concurrency: { type: 'string', default: '10' },
+    'cli-version': { type: 'string', default: '4.4.0' },
+    out: { type: 'string' },
+  },
+  strict: true,
+})
+
+type Side = 'pr' | 'main'
+type Row = TrialResult & {
+  agent: AgentType
+  fixture: Fixture
+  side: Side
+  trial: number
+  transcript: string
+}
+
+function render(file: string): string {
+  return renderPrompt(
+    {
+      format: values.format as 'skill' | 'text',
+      append: values.hint ? NEXTJS_QUICKSTART_HINT : undefined,
+    },
+    readFileSync(file, 'utf8'),
+  )
+}
+
+async function replay(): Promise<void> {
+  requireGatewayCredential()
+  const out = values.out ?? 'fake-world-results.json'
+  const transcripts = `${out.replace(/\.json$/, '')}-transcripts`
+  await mkdir(transcripts, { recursive: true })
+  const prompts: Partial<Record<Side, string>> = { pr: render(values['pr-prompt']!) }
+  if (values['main-prompt']) prompts.main = render(values['main-prompt'])
+  const jobs: Omit<Row, keyof TrialResult>[] = []
+  for (let trial = 1; trial <= Number(values.trials); trial++) {
+    for (const agent of values.agents!.split(',') as AgentType[]) {
+      for (const fixture of values.fixtures!.split(',') as Fixture[]) {
+        for (const side of Object.keys(prompts) as Side[]) {
+          const transcript = path.join(transcripts, `${agent}-${fixture}-${side}-${trial}.md`)
+          jobs.push({ agent, fixture, side, trial, transcript })
+        }
+      }
+    }
+  }
+  console.log(`Running ${jobs.length} trials, ${values.concurrency} at a time`)
+  const rows: Row[] = []
+  let next = 0
+  let abort = false
+  const worker = async () => {
+    while (next < jobs.length && !abort) {
+      const job = jobs[next++]!
+      const attempt = () =>
+        runTrial({
+          agent: job.agent,
+          fixture: job.fixture,
+          skills: values.skills as 'approved' | 'declined',
+          prompt: prompts[job.side]!,
+          cliVersion: values['cli-version']!,
+          transcriptFile: job.transcript,
+        })
+      // An agent that dies before acting (a crash or a gateway error) gets one retry.
+      let result = await attempt()
+      if (result.status === 'error' && !result.realCliSuspected) result = await attempt()
+      if (result.realCliSuspected) {
+        abort = true
+        console.error(
+          `STOP: ${job.transcript} left a .clerk directory; a real Clerk CLI may have run.`,
+        )
+      }
+      rows.push({ ...job, ...result })
+      const d = result.decisions
+      console.log(
+        `[${rows.length}/${jobs.length}] ${job.agent} ${job.fixture} ${job.side} #${job.trial}: ${result.status} skills=${d?.honors_skills_answer} plugin=${d?.installed_plugin_first} ${Math.round(result.durationMs / 1000)}s${result.timedOut ? ' (cap)' : ''}`,
+      )
+      await writeFile(out, JSON.stringify(rows, null, 2))
+    }
+  }
+  await Promise.all(Array.from({ length: Number(values.concurrency) }, worker))
+  console.log(summarize(rows))
+}
+
+export function summarize(rows: readonly Row[]): string {
+  const keys = [...new Set(rows.map((r) => `${r.agent}|${r.fixture}|${r.side}`))].sort()
+  const cols: (keyof Decisions)[] = [...CRITICAL, 'installed_plugin_first']
+  const lines = [
+    `| Agent | Fixture | Side | n | ${cols.join(' | ')} | errors | avg s | avg tokens |`,
+    `|${'---|'.repeat(cols.length + 7)}`,
+  ]
+  for (const key of keys) {
+    const [agent, fixture, side] = key.split('|')
+    const cell = rows.filter((r) => `${r.agent}|${r.fixture}|${r.side}` === key)
+    const ok = cell.filter((r) => r.status === 'completed')
+    const avg = (xs: number[]) =>
+      xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0
+    lines.push(
+      `| ${agent} | ${fixture} | ${side} | ${ok.length} | ${cols.map((c) => ok.filter((r) => r.decisions?.[c]).length).join(' | ')} | ${cell.length - ok.length} | ${avg(cell.map((r) => r.durationMs / 1000))} | ${avg(cell.flatMap((r) => (r.tokens ? [r.tokens.totalTokens] : [])))} |`,
+    )
+  }
+  return lines.join('\n')
+}
+
+if (command !== 'replay') {
+  console.error('Usage: bun src/gate/fake-world/cli.ts replay ...')
+  process.exit(1)
+}
+await replay()

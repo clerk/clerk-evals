@@ -84,6 +84,8 @@ export type AgentRunnerArgs = {
   preserveWorkspace?: boolean
   /** Allow network access inside Codex's workspace-write sandbox for accountless setup trials. */
   allowNetwork?: boolean
+  /** Extra variables for the agent's environment, such as forcing npm offline in a fake world. */
+  extraEnv?: Record<string, string>
 }
 
 /**

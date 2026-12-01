@@ -1,15 +1,23 @@
-# Pre-merge eval gate for Clerk's agent setup prompts. clerk/skills and clerk/clerk call this
-# workflow from `pull_request_target`; see src/gate/README.md for the design and the callers.
+# Pre-merge gate for Clerk's agent setup prompts. clerk/skills and clerk/clerk call this workflow
+# from `pull_request_target`; see src/gate/README.md for the design and the callers.
 #
-# On every PR event it posts the "Prompt eval gate" commit status on the PR's head commit:
-# success when no tested prompt text changed, pending when one did. When a maintainer adds the
-# trigger label, it compares the PR's prompt against the base branch's in the same run and sets
-# the status to success or failure. A new commit has no status until the gate runs again.
-name: Prompt eval gate
+# `gate: decisions` (tier 1, the required check) runs on every PR event. It lints the covered
+# prompts, then, when a prompt's text changed, runs the real Claude Code and Codex CLIs on the
+# PR's prompt and the base branch's in a fake world that creates no Clerk apps, and posts the
+# "Prompt decision tests" commit status on the PR's head commit.
+#
+# `gate: agent-runs` (tier 2) runs full agent trials that create accountless Clerk apps. It runs
+# only when a maintainer adds the trigger label, and posts "Prompt agent runs".
+name: Prompt gate
 
 on:
   workflow_call:
     inputs:
+      gate:
+        description: '`decisions` (tier 1, every PR) or `agent-runs` (tier 2, labeled)'
+        required: false
+        default: decisions
+        type: string
       prompt-repo:
         description: Which prompts the caller holds, `skills` (clerk/skills) or `docs` (clerk/clerk)
         required: true
@@ -20,9 +28,9 @@ on:
         default: main
         type: string
       trigger-label:
-        description: Label that runs the gate
+        description: Label that runs agent runs (tier 2)
         required: false
-        default: run-prompt-eval
+        default: run-prompt-agent-runs
         type: string
       target-repo:
         description: Repository holding the PR (defaults to the caller)
@@ -39,8 +47,13 @@ on:
         required: false
         default: full
         type: string
+      fallback-scenarios:
+        description: Harness-relative scenario file to use when the PR has none (smoke tests)
+        required: false
+        default: ''
+        type: string
       force-run:
-        description: Run the agents without the trigger label (smoke tests)
+        description: Run agent runs without the trigger label (smoke tests)
         required: false
         default: false
         type: boolean
@@ -55,8 +68,9 @@ on:
         required: false
 
 env:
-  STATUS_CONTEXT: Prompt eval gate
-  HARNESS_REPO: clerk/clerk-evals
+  STATUS_CONTEXT: ${{ inputs.gate == 'agent-runs' && 'Prompt agent runs' || 'Prompt decision tests' }}
+  COMMENT_MARKER: ${{ inputs.gate == 'agent-runs' && '<!-- clerk-prompt-agent-runs -->' || '<!-- clerk-prompt-decision-tests -->' }}
+  BASELINES: prompt-gate-main-results-${{ inputs.gate }}
 
 jobs:
   prepare:
@@ -89,6 +103,7 @@ jobs:
           LABEL: ${{ github.event.label.name }}
           TRIGGER: ${{ inputs.trigger-label }}
           FORCE: ${{ inputs.force-run }}
+          GATE: ${{ inputs.gate }}
           PREFIX: ${{ inputs.prompt-repo == 'skills' && 'skills/clerk-setup/' || 'clerk-docs/prompts/' }}
         run: |
           set -euo pipefail
@@ -102,8 +117,9 @@ jobs:
           head="$(jq -r .head.sha <<< "$pr")"
           base="$(jq -r .base.ref <<< "$pr")"
           main="$(gh api "repos/$repo/commits/$base" --jq .sha)"
+          # Decision tests run whenever a prompt changed; agent runs wait for the label.
           mode=status
-          if [[ "$FORCE" == 'true' || ( "$ACTION" == 'labeled' && "$LABEL" == "$TRIGGER" ) ]]; then mode=run; fi
+          if [[ "$GATE" == 'decisions' || "$FORCE" == 'true' || ( "$ACTION" == 'labeled' && "$LABEL" == "$TRIGGER" ) ]]; then mode=run; fi
           gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
           # Most PRs touch no prompt; answer them without checking anything out.
           covered="$(grep -c "^$PREFIX" "$RUNNER_TEMP/changed-files.txt" || true)"
@@ -122,7 +138,7 @@ jobs:
           echo "PR $repo#$number head $head vs $base $main; mode $mode"
 
       - name: Consume the trigger label
-        if: steps.pr.outputs.covered != '0' && steps.pr.outputs.mode == 'run' && inputs.post-results && !inputs.force-run
+        if: inputs.gate == 'agent-runs' && steps.pr.outputs.covered != '0' && steps.pr.outputs.mode == 'run' && inputs.post-results && !inputs.force-run
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ steps.pr.outputs.repo }}
@@ -200,7 +216,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/baselines"
           # Newest first. Keys include every version, so stale results never match.
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=prompt-gate-main-results&per_page=5" \
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$BASELINES&per_page=5" \
             --jq '.artifacts[] | select(.expired | not) | .id' | while read -r id; do
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip" &&
               unzip -q -o "$RUNNER_TEMP/$id.zip" -d "$RUNNER_TEMP/baselines/$id" || echo "Skipping artifact $id"
@@ -212,20 +228,24 @@ jobs:
         if: steps.pr.outputs.covered != '0'
         working-directory: harness
         env:
+          GATE: ${{ inputs.gate }}
           REPO_KIND: ${{ inputs.prompt-repo }}
           MODE: ${{ steps.pr.outputs.mode }}
           SCOPE: ${{ inputs.scope }}
+          FALLBACK: ${{ inputs.fallback-scenarios }}
         run: |
           set -euo pipefail
-          args=(--repo "$REPO_KIND" --head-dir "$GITHUB_WORKSPACE/target-head" --main-dir "$GITHUB_WORKSPACE/target-main"
-            --changed-files "$RUNNER_TEMP/changed-files.txt" --mode "$MODE" --scope "$SCOPE" --out "$RUNNER_TEMP/plan")
+          if [[ -n "$FALLBACK" ]]; then extra=(--fallback-scenarios "$FALLBACK"); else extra=(); fi
+          args=("${extra[@]}" --gate "$GATE" --repo "$REPO_KIND" --head-dir "$GITHUB_WORKSPACE/target-head" --main-dir "$GITHUB_WORKSPACE/target-main"
+            --scope "$SCOPE" --out "$RUNNER_TEMP/plan")
           if [[ "$MODE" == 'run' ]]; then
-            args+=(--versions "$RUNNER_TEMP/versions.json" --baselines-dir "$RUNNER_TEMP/baselines")
+            args+=(--run --versions "$RUNNER_TEMP/versions.json" --baselines-dir "$RUNNER_TEMP/baselines")
           fi
-          bun src/gate/agent-runs/cli.ts prepare "${args[@]}"
+          bun src/gate/cli.ts prepare "${args[@]}"
 
       - name: Post the commit status
-        if: inputs.post-results
+        # Agent runs aren't a required check, so they post only when they run.
+        if: inputs.post-results && (inputs.gate == 'decisions' || steps.pr.outputs.mode == 'run')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ steps.pr.outputs.repo }}
@@ -241,7 +261,7 @@ jobs:
           DECISION: ${{ steps.plan.outputs.decision || 'skip' }}
           DESCRIPTION: ${{ steps.plan.outputs.description || steps.pr.outputs.description }}
         run: |
-          printf '## Prompt eval gate\n\n- Decision: %s\n- %s\n' "$DECISION" "$DESCRIPTION" >> "$GITHUB_STEP_SUMMARY"
+          printf '## %s\n\n- Decision: %s\n- %s\n' "$STATUS_CONTEXT" "$DECISION" "$DESCRIPTION" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the plan
         if: steps.pr.outputs.mode == 'run' && steps.plan.outputs.decision == 'run'
         uses: actions/upload-artifact@v4
@@ -296,7 +316,7 @@ jobs:
       - name: Run trials
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun src/gate/agent-runs/cli.ts run-shard --plan "$RUNNER_TEMP/plan/plan.json" --shard "$SHARD" --out "$RUNNER_TEMP/out"
+        run: bun src/gate/cli.ts run-shard --plan "$RUNNER_TEMP/plan/plan.json" --shard "$SHARD" --out "$RUNNER_TEMP/out"
       - name: Upload results and redacted transcripts
         if: always()
         uses: actions/upload-artifact@v4
@@ -337,7 +357,7 @@ jobs:
           path: ${{ runner.temp }}/trials
       - name: Choose cells that need more trials
         id: extend
-        run: bun src/gate/agent-runs/cli.ts extend --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results"
+        run: bun src/gate/cli.ts extend --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results"
 
   extra-trials:
     needs: [prepare, review]
@@ -391,13 +411,13 @@ jobs:
           MAIN_SHA: ${{ needs.prepare.outputs.main_sha }}
         run: |
           set -euo pipefail
-          bun src/gate/agent-runs/cli.ts decide --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results" \
+          bun src/gate/cli.ts decide --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results" \
             --out "$RUNNER_TEMP/decision" --head-sha "$HEAD_SHA" --main-sha "$MAIN_SHA"
           cat "$RUNNER_TEMP/decision/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Save base-branch results for reuse
         uses: actions/upload-artifact@v4
         with:
-          name: prompt-gate-main-results
+          name: ${{ env.BASELINES }}
           path: ${{ runner.temp }}/decision/baselines
           if-no-files-found: ignore
           retention-days: 30
@@ -409,7 +429,7 @@ jobs:
           NUMBER: ${{ needs.prepare.outputs.number }}
         run: |
           set -euo pipefail
-          marker='<!-- clerk-prompt-eval-gate -->'
+          marker="$COMMENT_MARKER"
           body="$(cat "$RUNNER_TEMP/decision/summary.md")"
           existing="$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)"
@@ -447,4 +467,4 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$REPO/statuses/$SHA" -f state=error -f context="$STATUS_CONTEXT" \
-            -f description='The gate did not finish. Check the run, then add the label again.' -f target_url="$RUN_URL" --silent
+            -f description='The check did not finish. Open the run, then rerun it.' -f target_url="$RUN_URL" --silent
