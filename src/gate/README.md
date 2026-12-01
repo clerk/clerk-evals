@@ -12,7 +12,7 @@ A pre-merge check that blocks a change to Clerk's agent setup prompts when it ma
 
 Tier 0 isn't a defense on its own: neither past regression changed the wording it checks.
 
-Scenario files live next to the prompts: `skills/clerk-setup/evals/prompt-gate.json` in clerk/skills and `clerk-docs/prompts/prompt-gate.json` in clerk/clerk. Copies are in `scenarios/` here. Each suite names a prompt file, how to render it (strip SKILL.md frontmatter, append the Docs Next.js hint), and its scenarios: the user's skills answer (`approved` or `declined`), the starting project (`next15`, `next16`, or `empty`, from `src/experiments/nextjs-prompt-ab/fixtures`), and the agents. A suite runs when its rendered prompt differs from the base branch's.
+Scenario files live next to the prompts: `skills/clerk-setup/evals/prompt-gate.json` in clerk/skills and `clerk-docs/prompts/prompt-gate.json` in clerk/clerk. Copies are in `scenarios/` here. Each suite names a prompt file, how to render it (strip SKILL.md frontmatter, append the Docs Next.js hint), and its scenarios: the user's skills answer (`approved` or `declined`), the starting project (`next15`, `next16`, or `empty`, from `src/experiments/nextjs-prompt-ab/fixtures`), and the agents. A suite runs when its rendered prompt differs from the base branch's; the base side renders with the base branch's scenario file, so a hint-only change runs too. A PR runs the base branch's cases plus any it adds: it can't drop or redefine a case, or remove a suite whose prompt still exists.
 
 ## Tier 1: real agents in a fake world
 

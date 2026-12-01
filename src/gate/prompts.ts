@@ -44,6 +44,8 @@ export function sha256(content: string): string {
 export function planPrompts(input: {
   repo: PromptRepo
   scenarios: ScenarioFile
+  /** The base branch's scenario file, which renders the base side (for example, its old hint). */
+  mainScenarios?: ScenarioFile
   readHead: (path: string) => string | undefined
   readMain: (path: string) => string | undefined
   /** The clerk-setup skill body on clerk/skills `main`, for Docs' synced shared prompt. */
@@ -61,8 +63,10 @@ export function planPrompts(input: {
       plan.added.push(promptPath)
       return
     }
+    const baseSuite =
+      input.mainScenarios?.suites.find((candidate) => candidate.prompt === suite.prompt) ?? suite
     const pr = renderPrompt(suite, head)
-    const base = renderPrompt(suite, main)
+    const base = renderPrompt(baseSuite, main)
     if (pr === base) {
       if (head !== main) plan.unchanged.push(promptPath)
     } else if (

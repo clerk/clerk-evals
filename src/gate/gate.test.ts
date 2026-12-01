@@ -16,7 +16,13 @@ import {
   type Versions,
 } from './plan'
 import { nightlyVariants, planPrompts, type PromptVariant } from './prompts'
-import { parseScenarioFile, renderPrompt, suitePromptPath, trialPrompt } from './scenarios'
+import {
+  mergeScenarioFiles,
+  parseScenarioFile,
+  renderPrompt,
+  suitePromptPath,
+  trialPrompt,
+} from './scenarios'
 import { checkOutcome, fisherLess, judgeCell, judgeGate, renderSummary } from './verdict'
 
 const decisions = MODES.decisions
@@ -101,6 +107,21 @@ describe('planPrompts', () => {
     expect(added.variants).toEqual([])
   })
 
+  test('a hint-only change runs, because the base side renders with the base hint', () => {
+    const same: Record<string, string> = { [SKILL]: skill('same') }
+    const oldHint = { suites: [{ ...scenarios.suites[0]!, append: 'OLD HINT' }] }
+    const result = planPrompts({
+      repo: 'skills',
+      scenarios,
+      mainScenarios: oldHint,
+      readHead: (f) => same[f],
+      readMain: (f) => same[f],
+    })
+    expect(result.variants.map((v) => [v.pr.content, v.main.content])).toEqual([
+      ['same\n\nHINT', 'same\n\nOLD HINT'],
+    ])
+  })
+
   test('Docs: a synced shared prompt matching clerk/skills main is covered upstream', () => {
     const docs = parseScenarioFile(
       JSON.stringify({
@@ -121,6 +142,43 @@ describe('planPrompts', () => {
       skillsMainPrompt: 'from skills',
     })
     expect(result.upstream).toEqual(['clerk-docs/prompts/cli-setup.md'])
+  })
+})
+
+describe('mergeScenarioFiles', () => {
+  const suite = scenarios.suites[0]!
+  const exists = () => true
+
+  test("keeps the base branch's cases and definitions, and adds the PR's new cases", () => {
+    const head = {
+      suites: [
+        {
+          ...suite,
+          scenarios: [
+            { ...suite.scenarios[0]!, agents: ['codex' as const] },
+            {
+              id: 'new',
+              skills: 'approved' as const,
+              project: 'next16' as const,
+              agents: ['codex' as const],
+            },
+          ],
+        },
+      ],
+    }
+    const merged = mergeScenarioFiles(head, scenarios, exists)
+    expect(merged.suites[0]!.scenarios.map((s) => [s.id, s.agents])).toEqual([
+      ['approved-next15', ['claude-code', 'codex']],
+      ['declined-empty', ['codex']],
+      ['new', ['codex']],
+    ])
+  })
+
+  test('keeps a suite the PR removes while its prompt exists', () => {
+    const other = { ...suite, prompt: 'other.md' }
+    expect(mergeScenarioFiles({ suites: [other] }, scenarios, exists).suites).toHaveLength(2)
+    expect(mergeScenarioFiles({ suites: [other] }, scenarios, () => false).suites).toHaveLength(1)
+    expect(mergeScenarioFiles(scenarios, undefined, exists)).toBe(scenarios)
   })
 })
 

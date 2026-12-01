@@ -32,7 +32,14 @@ import {
 } from './plan'
 import { DOCS_SHARED_PATH, nightlyVariants, planPrompts, type PromptPlan } from './prompts'
 import { runShard } from './run-shard'
-import { parseScenarioFile, SCENARIO_FILES, type PromptRepo, type ScenarioFile } from './scenarios'
+import {
+  mergeScenarioFiles,
+  parseScenarioFile,
+  SCENARIO_FILES,
+  suitePromptPath,
+  type PromptRepo,
+  type ScenarioFile,
+} from './scenarios'
 import { judgeGate, renderSummary } from './verdict'
 
 export type GatePlan = {
@@ -173,7 +180,16 @@ async function prepare(): Promise<void> {
     })
     return
   }
-  const scenarios = parseScenarioFile(scenarioText)
+  const headScenarios = parseScenarioFile(scenarioText)
+  // The base branch's cases always run, so a PR can't drop the case its prompt change breaks.
+  const mainScenarioText =
+    scope === 'nightly' ? undefined : readOptional(mainDir, SCENARIO_FILES[repo])
+  const mainScenarios = mainScenarioText ? parseScenarioFile(mainScenarioText) : undefined
+  const scenarios = mergeScenarioFiles(
+    headScenarios,
+    mainScenarios,
+    (suite) => readOptional(headDir, suitePromptPath(SCENARIO_FILES[repo], suite)) !== undefined,
+  )
   const sharedChanged =
     repo === 'docs' &&
     readOptional(headDir, DOCS_SHARED_PATH) !== readOptional(mainDir, DOCS_SHARED_PATH)
@@ -193,6 +209,7 @@ async function prepare(): Promise<void> {
       : planPrompts({
           repo,
           scenarios,
+          mainScenarios,
           readHead: (file) => readOptional(headDir, file),
           readMain: (file) => readOptional(mainDir, file),
           skillsMainPrompt: sharedChanged ? await skillsMainPrompt() : undefined,
@@ -258,7 +275,7 @@ async function prepare(): Promise<void> {
         ? verdictKey({
             mode,
             variants: prompts.variants,
-            scenarioFile: scenarioText,
+            scenarioFile: JSON.stringify({ scenarios, mainScenarios }),
             lint: prompts.lint,
             versions,
           })

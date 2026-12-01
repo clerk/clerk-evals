@@ -50,6 +50,35 @@ export function parseScenarioFile(text: string): ScenarioFile {
   return parsed
 }
 
+/**
+ * The cases a PR runs: the base branch's cases plus any the PR adds. A PR can't drop or weaken a
+ * case on the base branch, because the base definition wins for every id both files share. A
+ * suite the PR removes still runs while its prompt file exists.
+ */
+export function mergeScenarioFiles(
+  head: ScenarioFile,
+  main: ScenarioFile | undefined,
+  promptExists: (suite: Suite) => boolean,
+): ScenarioFile {
+  if (!main) return head
+  const suites = head.suites.map((suite) => {
+    const base = main.suites.find((candidate) => candidate.prompt === suite.prompt)
+    if (!base) return suite
+    const ids = new Set(base.scenarios.map((scenario) => scenario.id))
+    return {
+      ...suite,
+      scenarios: [
+        ...base.scenarios,
+        ...suite.scenarios.filter((scenario) => !ids.has(scenario.id)),
+      ],
+    }
+  })
+  const dropped = main.suites.filter(
+    (base) => !head.suites.some((suite) => suite.prompt === base.prompt) && promptExists(base),
+  )
+  return { suites: [...suites, ...dropped] }
+}
+
 /** The repository-relative path of a suite's prompt file. */
 export function suitePromptPath(scenarioFile: string, suite: Suite): string {
   return path.posix.normalize(path.posix.join(path.posix.dirname(scenarioFile), suite.prompt))
