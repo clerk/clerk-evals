@@ -128,6 +128,20 @@ describe('Next.js prompt A/B graders', () => {
     expect(await flags(15, ['npx -y clerk@latest init --no-skills', plugin])).toBe(false)
   })
 
+  test('requires --no-skills on every init run when the user declined skills', async () => {
+    const flags = (version: 15 | 16 | 'empty', executedCommands: string[]) =>
+      nextjsGraders(version, 'declined').appropriate_init_flags('', { executedCommands })
+    expect(await flags(16, ['npx -y clerk@latest init --no-skills'])).toBe(true)
+    expect(await flags('empty', ['npx -y clerk@latest init --framework next --no-skills'])).toBe(
+      true,
+    )
+    expect(await flags(16, ['npx -y clerk@latest init'])).toBe(false)
+    expect(
+      await flags(15, ['npx -y clerk@latest init --no-skills', 'npx -y clerk@latest init']),
+    ).toBe(false)
+    expect(await flags('empty', ['npx -y clerk@latest init --no-skills'])).toBe(false)
+  })
+
   test('does not treat init --help as the first init run', async () => {
     const existing = nextjsGraders(15)
     expect(

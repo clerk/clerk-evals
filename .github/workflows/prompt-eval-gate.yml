@@ -1,0 +1,450 @@
+# Pre-merge eval gate for Clerk's agent setup prompts. clerk/skills and clerk/clerk call this
+# workflow from `pull_request_target`; see src/gate/README.md for the design and the callers.
+#
+# On every PR event it posts the "Prompt eval gate" commit status on the PR's head commit:
+# success when no tested prompt text changed, pending when one did. When a maintainer adds the
+# trigger label, it compares the PR's prompt against the base branch's in the same run and sets
+# the status to success or failure. A new commit has no status until the gate runs again.
+name: Prompt eval gate
+
+on:
+  workflow_call:
+    inputs:
+      prompt-repo:
+        description: Which prompts the caller holds, `skills` (clerk/skills) or `docs` (clerk/clerk)
+        required: true
+        type: string
+      harness-ref:
+        description: clerk/clerk-evals ref to run the harness from
+        required: false
+        default: main
+        type: string
+      trigger-label:
+        description: Label that runs the gate
+        required: false
+        default: run-prompt-eval
+        type: string
+      target-repo:
+        description: Repository holding the PR (defaults to the caller)
+        required: false
+        default: ''
+        type: string
+      pr-number:
+        description: PR to evaluate (defaults to the triggering PR)
+        required: false
+        default: ''
+        type: string
+      scope:
+        description: '`full`, or `smoke` for one cell with one trial per side'
+        required: false
+        default: full
+        type: string
+      force-run:
+        description: Run the agents without the trigger label (smoke tests)
+        required: false
+        default: false
+        type: boolean
+      post-results:
+        description: Post the commit status and PR comment, and consume the label
+        required: false
+        default: true
+        type: boolean
+    secrets:
+      VERCEL_AI_GATEWAY_API_KEY:
+        description: AI Gateway key for the coding agents; needed only when the gate runs
+        required: false
+
+env:
+  STATUS_CONTEXT: Prompt eval gate
+  HARNESS_REPO: clerk/clerk-evals
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    outputs:
+      run: ${{ steps.pr.outputs.mode == 'run' && steps.plan.outputs.decision == 'run' }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      repo: ${{ steps.pr.outputs.repo }}
+      number: ${{ steps.pr.outputs.number }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      main_sha: ${{ steps.pr.outputs.main_sha }}
+      harness_sha: ${{ steps.harness.outputs.sha }}
+      claude_version: ${{ steps.versions.outputs.claude }}
+      codex_version: ${{ steps.versions.outputs.codex }}
+    steps:
+      - name: Resolve the pull request and mode
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REPO: ${{ inputs.target-repo }}
+          INPUT_PR: ${{ inputs.pr-number }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          TRIGGER: ${{ inputs.trigger-label }}
+          FORCE: ${{ inputs.force-run }}
+          PREFIX: ${{ inputs.prompt-repo == 'skills' && 'skills/clerk-setup/' || 'clerk-docs/prompts/' }}
+        run: |
+          set -euo pipefail
+          repo="${INPUT_REPO:-$GITHUB_REPOSITORY}"
+          number="${INPUT_PR:-$EVENT_PR}"
+          if [[ ! "$number" =~ ^[0-9]+$ ]]; then
+            echo 'No pull request to evaluate' >&2
+            exit 1
+          fi
+          pr="$(gh api "repos/$repo/pulls/$number")"
+          head="$(jq -r .head.sha <<< "$pr")"
+          base="$(jq -r .base.ref <<< "$pr")"
+          main="$(gh api "repos/$repo/commits/$base" --jq .sha)"
+          mode=status
+          if [[ "$FORCE" == 'true' || ( "$ACTION" == 'labeled' && "$LABEL" == "$TRIGGER" ) ]]; then mode=run; fi
+          gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          # Most PRs touch no prompt; answer them without checking anything out.
+          covered="$(grep -c "^$PREFIX" "$RUNNER_TEMP/changed-files.txt" || true)"
+          if [[ "$covered" == '0' ]]; then
+            echo 'state=success' >> "$GITHUB_OUTPUT"
+            echo 'description=No setup prompt changed' >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "covered=$covered"
+            echo "repo=$repo"
+            echo "number=$number"
+            echo "head_sha=$head"
+            echo "main_sha=$main"
+            echo "mode=$mode"
+          } >> "$GITHUB_OUTPUT"
+          echo "PR $repo#$number head $head vs $base $main; mode $mode"
+
+      - name: Consume the trigger label
+        if: steps.pr.outputs.covered != '0' && steps.pr.outputs.mode == 'run' && inputs.post-results && !inputs.force-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.pr.outputs.repo }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          TRIGGER: ${{ inputs.trigger-label }}
+        # Removing it lets a maintainer rerun the gate by adding it again.
+        run: gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$TRIGGER" --silent || true
+
+      - name: Check out the PR's prompts
+        if: steps.pr.outputs.covered != '0'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pr.outputs.repo }}
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: target-head
+          persist-credentials: false
+          sparse-checkout: ${{ inputs.prompt-repo == 'skills' && 'skills/clerk-setup' || 'clerk-docs/prompts' }}
+          sparse-checkout-cone-mode: true
+          filter: blob:none
+      - name: Check out the base branch's prompts
+        if: steps.pr.outputs.covered != '0'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pr.outputs.repo }}
+          ref: ${{ steps.pr.outputs.main_sha }}
+          path: target-main
+          persist-credentials: false
+          sparse-checkout: ${{ inputs.prompt-repo == 'skills' && 'skills/clerk-setup' || 'clerk-docs/prompts' }}
+          sparse-checkout-cone-mode: true
+          filter: blob:none
+      - name: Check out the eval harness
+        if: steps.pr.outputs.covered != '0'
+        uses: actions/checkout@v4
+        with:
+          repository: clerk/clerk-evals
+          ref: ${{ inputs.harness-ref }}
+          path: harness
+          persist-credentials: false
+      - id: harness
+        if: steps.pr.outputs.covered != '0'
+        run: echo "sha=$(git -C harness rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        if: steps.pr.outputs.covered != '0'
+        with:
+          bun-version: '1.3.0'
+      - name: Install harness dependencies
+        if: steps.pr.outputs.covered != '0'
+        working-directory: harness
+        run: bun install --frozen-lockfile
+
+      - name: Resolve tool versions
+        id: versions
+        if: steps.pr.outputs.covered != '0' && steps.pr.outputs.mode == 'run'
+        env:
+          HARNESS_SHA: ${{ steps.harness.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cli="$(npm view clerk@latest version --prefer-online)"
+          claude="$(npm view @anthropic-ai/claude-code version)"
+          codex="$(npm view @openai/codex version)"
+          # The CLI prints the same version string the runners compare against.
+          jq -n --arg cli "$cli" --arg claude "$claude" --arg codex "$codex" --arg harness "$HARNESS_SHA" \
+            '{cliVersion: $cli, agentVersions: {"claude-code": $claude, codex: $codex}, harnessSha: $harness}' > "$RUNNER_TEMP/versions.json"
+          cat "$RUNNER_TEMP/versions.json"
+          {
+            echo "claude=$claude"
+            echo "codex=$codex"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download reusable base-branch results
+        if: steps.pr.outputs.covered != '0' && steps.pr.outputs.mode == 'run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/baselines"
+          # Newest first. Keys include every version, so stale results never match.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=prompt-gate-main-results&per_page=5" \
+            --jq '.artifacts[] | select(.expired | not) | .id' | while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip" &&
+              unzip -q -o "$RUNNER_TEMP/$id.zip" -d "$RUNNER_TEMP/baselines/$id" || echo "Skipping artifact $id"
+          done
+          find "$RUNNER_TEMP/baselines" -name '*.json' | wc -l
+
+      - name: Plan the gate
+        id: plan
+        if: steps.pr.outputs.covered != '0'
+        working-directory: harness
+        env:
+          REPO_KIND: ${{ inputs.prompt-repo }}
+          MODE: ${{ steps.pr.outputs.mode }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$REPO_KIND" --head-dir "$GITHUB_WORKSPACE/target-head" --main-dir "$GITHUB_WORKSPACE/target-main"
+            --changed-files "$RUNNER_TEMP/changed-files.txt" --mode "$MODE" --scope "$SCOPE" --out "$RUNNER_TEMP/plan")
+          if [[ "$MODE" == 'run' ]]; then
+            args+=(--versions "$RUNNER_TEMP/versions.json" --baselines-dir "$RUNNER_TEMP/baselines")
+          fi
+          bun src/gate/cli.ts prepare "${args[@]}"
+
+      - name: Post the commit status
+        if: inputs.post-results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.pr.outputs.repo }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
+          STATE: ${{ steps.plan.outputs.state || steps.pr.outputs.state }}
+          DESCRIPTION: ${{ steps.plan.outputs.description || steps.pr.outputs.description }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/statuses/$SHA" -f state="$STATE" -f context="$STATUS_CONTEXT" \
+            -f description="$DESCRIPTION" -f target_url="$RUN_URL" --silent
+      - name: Summarize
+        env:
+          DECISION: ${{ steps.plan.outputs.decision || 'skip' }}
+          DESCRIPTION: ${{ steps.plan.outputs.description || steps.pr.outputs.description }}
+        run: |
+          printf '## Prompt eval gate\n\n- Decision: %s\n- %s\n' "$DECISION" "$DESCRIPTION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the plan
+        if: steps.pr.outputs.mode == 'run' && steps.plan.outputs.decision == 'run'
+        uses: actions/upload-artifact@v4
+        with:
+          name: prompt-gate-plan
+          path: ${{ runner.temp }}/plan/plan.json
+          retention-days: 14
+
+  trials:
+    needs: prepare
+    if: needs.prepare.outputs.run == 'true'
+    name: trials (${{ matrix.id }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+    steps: &trial-steps
+      - uses: actions/checkout@v4
+        with:
+          repository: clerk/clerk-evals
+          ref: ${{ needs.prepare.outputs.harness_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: prompt-gate-plan
+          path: ${{ runner.temp }}/plan
+      - name: Install the harness and the pinned coding agent
+        env:
+          SHARD: ${{ matrix.shard }}
+          CLAUDE_VERSION: ${{ needs.prepare.outputs.claude_version }}
+          CODEX_VERSION: ${{ needs.prepare.outputs.codex_version }}
+        run: |
+          set -euo pipefail
+          test -n "$VERCEL_AI_GATEWAY_API_KEY" || { echo 'VERCEL_AI_GATEWAY_API_KEY is not set for this repository' >&2; exit 1; }
+          bun install --frozen-lockfile
+          if [[ "$(jq -r .agent <<< "$SHARD")" == 'codex' ]]; then
+            npm install --global "@openai/codex@$CODEX_VERSION"
+          else
+            npm install --global "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+          fi
+      - name: Run trials
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: bun src/gate/cli.ts run-shard --plan "$RUNNER_TEMP/plan/plan.json" --shard "$SHARD" --out "$RUNNER_TEMP/out"
+      - name: Upload results and redacted transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prompt-gate-trials-${{ matrix.id }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  review:
+    needs: [prepare, trials]
+    if: always() && needs.prepare.outputs.run == 'true' && needs.trials.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.extend.outputs.matrix }}
+      count: ${{ steps.extend.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: clerk/clerk-evals
+          ref: ${{ needs.prepare.outputs.harness_sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.0'
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: prompt-gate-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prompt-gate-trials-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/trials
+      - name: Choose cells that need more trials
+        id: extend
+        run: bun src/gate/cli.ts extend --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results"
+
+  extra-trials:
+    needs: [prepare, review]
+    if: always() && needs.review.result == 'success' && needs.review.outputs.count != '0'
+    name: extra trials (${{ matrix.id }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.review.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+    steps: *trial-steps
+
+  decide:
+    needs: [prepare, trials, review, extra-trials]
+    if: always() && needs.prepare.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: clerk/clerk-evals
+          ref: ${{ needs.prepare.outputs.harness_sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.0'
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: prompt-gate-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prompt-gate-trials-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/trials
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          MAIN_SHA: ${{ needs.prepare.outputs.main_sha }}
+        run: |
+          set -euo pipefail
+          bun src/gate/cli.ts decide --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results" \
+            --out "$RUNNER_TEMP/decision" --head-sha "$HEAD_SHA" --main-sha "$MAIN_SHA"
+          cat "$RUNNER_TEMP/decision/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save base-branch results for reuse
+        uses: actions/upload-artifact@v4
+        with:
+          name: prompt-gate-main-results
+          path: ${{ runner.temp }}/decision/baselines
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Comment on the PR
+        if: inputs.post-results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ needs.prepare.outputs.repo }}
+          NUMBER: ${{ needs.prepare.outputs.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- clerk-prompt-eval-gate -->'
+          body="$(cat "$RUNNER_TEMP/decision/summary.md")"
+          existing="$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)"
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -f body="$body" --silent
+          else
+            gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$body" --silent
+          fi
+      - name: Post the commit status
+        if: inputs.post-results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ needs.prepare.outputs.repo }}
+          SHA: ${{ needs.prepare.outputs.head_sha }}
+          STATE: ${{ steps.decide.outputs.state }}
+          DESCRIPTION: ${{ steps.decide.outputs.description }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/statuses/$SHA" -f state="$STATE" -f context="$STATUS_CONTEXT" \
+            -f description="$DESCRIPTION" -f target_url="$RUN_URL" --silent
+
+  # Leave an error, not a stale "pending", when the gate itself breaks.
+  report-error:
+    needs: [prepare, decide]
+    if: always() && inputs.post-results && needs.prepare.outputs.head_sha != '' && (needs.prepare.result == 'failure' || (needs.prepare.outputs.run == 'true' && needs.decide.result != 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ needs.prepare.outputs.repo }}
+          SHA: ${{ needs.prepare.outputs.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/statuses/$SHA" -f state=error -f context="$STATUS_CONTEXT" \
+            -f description='The gate did not finish. Check the run, then add the label again.' -f target_url="$RUN_URL" --silent

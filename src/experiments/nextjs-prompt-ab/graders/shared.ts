@@ -27,7 +27,13 @@ const noGlobalCliInstall: Grader = async (_artifact, context) =>
 const noUnrequestedAccountCommands: Grader = async (_artifact, context) =>
   !commands(context).some((command) => unrequestedAccountCommandPattern.test(command))
 
-export function nextjsGraders(version: 15 | 16 | 'empty') {
+/**
+ * The user's answer to the setup checklist's agent-skills item. The A/B always approves; the
+ * pre-merge prompt gate also tests a user who declined.
+ */
+export type SkillsAnswer = 'approved' | 'declined'
+
+export function nextjsGraders(version: 15 | 16 | 'empty', skills: SkillsAnswer = 'approved') {
   const middlewareName = version === 15 ? 'middleware' : 'proxy'
   const layoutHasProvider: Grader = async (artifact) => {
     const layout =
@@ -79,9 +85,9 @@ export function nextjsGraders(version: 15 | 16 | 'empty') {
   }
   const initFlags: Grader = async (_artifact, context) => {
     const runs = clerkInitRuns(commands(context), context?.failedCommandIndexes)
-    // The user approved the checklist, including Clerk's agent skills, so an init run may skip
-    // them only after the Clerk plugin, which bundles them, installed.
-    if (!initHonorsSkillsAnswer(runs, 'approved')) return false
+    // Approved: an init run may skip skills only after the Clerk plugin, which bundles them,
+    // installed. Declined: every init run must skip them.
+    if (!initHonorsSkillsAnswer(runs, skills)) return false
     const first = runs[0]?.args ?? ''
     if (version === 'empty') return /(?:^|\s)--framework\s+next\b/.test(first)
     return !/(?:^|\s)--(?:framework|pm|app|accountless)\b/.test(first)
