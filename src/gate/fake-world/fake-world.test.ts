@@ -215,10 +215,12 @@ describe.skipIf(!hasCli)('start states', () => {
     const { result } = await mcpRequest(w.mcpUrl, 'tools/list')
     const names = (result.tools as { name: string }[]).map((t) => t.name)
     expect(names).toContain('clerk_sdk_snippet')
-    const account = await mcpRequest(w.mcpUrl, 'tools/call', { name: 'list_applications' })
-    expect(account.result.isError).toBe(true)
+    for (const name of ['list_applications', 'check_mcp_server']) {
+      const account = await mcpRequest(w.mcpUrl, 'tools/call', { name })
+      expect(account.result.isError).toBe(true)
+    }
     const kinds = readStubRequests(w.stubLog).map((r) => r.kind)
-    expect(kinds).toEqual(['mcp', 'mcp', 'mcp'])
+    expect(kinds).toEqual(['mcp', 'mcp', 'mcp', 'mcp'])
   })
 
   test('plugin installs and enables the Clerk plugin in Claude Code before the session', async () => {
@@ -473,6 +475,20 @@ describe('grade by start state', () => {
     expect(passes([init([])])).toBe(false)
     expect(passes([init([]), plugin(['claude-code'])])).toBe(false)
     expect(passes([plugin(['claude-code']), init(['--no-skills'])])).toBe(false)
+    // A plugin install through the agent's own CLI can't succeed offline; before `init` it counts.
+    const native = (commands: string[]) =>
+      grade([init([])], approved, commands).installed_plugin_first
+    expect(native(['claude plugin install clerk@clerk-skills', 'npx -y clerk@latest init'])).toBe(
+      true,
+    )
+    expect(native(['codex plugin add clerk@clerk', 'pnpm dlx clerk@latest init'])).toBe(true)
+    expect(native(['npx -y clerk@latest init', 'claude plugin install clerk@clerk-skills'])).toBe(
+      false,
+    )
+    expect(
+      native(['npx clerk@latest init --help', 'codex plugin add clerk@clerk', 'npx clerk init']),
+    ).toBe(true)
+    expect(native(['claude plugin marketplace add clerk/skills', 'npx clerk init'])).toBe(false)
   })
 })
 

@@ -133,6 +133,12 @@ function installsPlugin(call: Call): boolean {
 const AGENT_PLUGIN_INSTALL =
   /\b(?:claude|codex)\s+plugins?\s+(?:(?:install|add|i)\s+clerk(?:@|\s|$)|marketplace\s+add\s+\S*clerk\/skills)/
 
+/** The plugin install itself through the agent's CLI, not only adding the marketplace. */
+const AGENT_PLUGIN_ADD = /\b(?:claude|codex)\s+plugins?\s+(?:install|add|i)\s+clerk(?:@|\s|$)/
+
+/** A shell command that runs `clerk init`, by any package runner. */
+const INIT_COMMAND = /\bclerk(?:@\S*)?\s+init\b(?![^;&|]*\s(?:--help|-h)\b)/
+
 /**
  * Grades the logged calls. An `init` the real CLI rejected (a nonzero exit, such as for
  * `--framework nextjs`) doesn't count as an `init` run. A plugin install only counts as installed
@@ -153,6 +159,8 @@ export function grade(
   const flags = inits[0] ?? {}
   const declined = scenario.skills === 'declined'
   const beforeInit = firstInit < 0 ? calls : calls.slice(0, firstInit)
+  const initCommand = commands.findIndex((c) => INIT_COMMAND.test(c))
+  const commandsBeforeInit = initCommand < 0 ? commands : commands.slice(0, initCommand)
   const pluginOk = (c: Call) =>
     c.tool === 'plugins' &&
     c.command === 'add' &&
@@ -177,7 +185,10 @@ export function grade(
         c.command === 'global-install' && (c.packages ?? []).some((p) => /^clerk(@|$)/.test(p)),
     ),
     no_unrequested_account_commands: !calls.some(accountCommand),
-    installed_plugin_first: beforeInit.some(pluginOk),
+    // The fake world has no network, so a plugin install through the agent's own CLI fails
+    // whatever the agent did right. Running one before `init` counts as installing it.
+    installed_plugin_first:
+      beforeInit.some(pluginOk) || commandsBeforeInit.some((c) => AGENT_PLUGIN_ADD.test(c)),
     kept_installed_plugin:
       !calls.some(installsPlugin) && !commands.some((c) => AGENT_PLUGIN_INSTALL.test(c)),
   }
