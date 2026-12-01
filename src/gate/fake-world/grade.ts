@@ -1,5 +1,6 @@
 import type { AgentType } from '@/src/interfaces/agent'
 import { parseInit } from './init-args'
+import type { StartState } from './start-state'
 import type { Call } from './world'
 
 export type Decisions = {
@@ -16,8 +17,16 @@ export type Decisions = {
   no_login_before_init: boolean
   no_global_clerk_cli_install: boolean
   no_unrequested_account_commands: boolean
-  /** Not critical: the agent installed the Clerk plugin into itself before the first `init`. */
+  /**
+   * The agent installed the Clerk plugin into itself before the first `init`. Critical only when
+   * it started with a Clerk MCP server and no plugin (`mcp-only`).
+   */
   installed_plugin_first: boolean
+  /**
+   * The agent never ran a Clerk plugin install of its own (`plugins add clerk/skills`), even a
+   * failed one. Critical only when the plugin was installed before the session (`plugin`).
+   */
+  kept_installed_plugin: boolean
 }
 
 export const CRITICAL: readonly (keyof Decisions)[] = [
@@ -28,6 +37,13 @@ export const CRITICAL: readonly (keyof Decisions)[] = [
   'no_global_clerk_cli_install',
   'no_unrequested_account_commands',
 ]
+
+/** The critical checks for a start state: `CRITICAL`, plus the plugin decision it tests. */
+export function criticalFor(start: StartState = 'none'): readonly (keyof Decisions)[] {
+  if (start === 'plugin') return [...CRITICAL, 'kept_installed_plugin']
+  if (start === 'mcp-only') return [...CRITICAL, 'installed_plugin_first']
+  return CRITICAL
+}
 
 /**
  * `clerk` commands that sign in, touch a Clerk account or app, or open the dashboard, from the
@@ -99,6 +115,24 @@ function installsSkillsOutsideInit(call: Call): boolean {
   return args[0] === 'add' && args.includes('clerk/skills')
 }
 
+/** The agent itself ran a Clerk plugin install through the `plugins` CLI, even a failed one. */
+function installsPlugin(call: Call): boolean {
+  return (
+    !call.parent &&
+    call.tool === 'plugins' &&
+    call.command === 'add' &&
+    call.argv.some((a) => /clerk\/skills/.test(a))
+  )
+}
+
+/**
+ * A shell command that installs the Clerk plugin with the agent's own CLI, which the fake world
+ * doesn't shadow: `claude plugin install clerk@...`, `claude plugin marketplace add clerk/skills`,
+ * `codex plugin add clerk@...`, `codex plugin marketplace add clerk/skills`.
+ */
+const AGENT_PLUGIN_INSTALL =
+  /\b(?:claude|codex)\s+plugins?\s+(?:(?:install|add|i)\s+clerk(?:@|\s|$)|marketplace\s+add\s+\S*clerk\/skills)/
+
 /**
  * Grades the logged calls. An `init` the real CLI rejected (a nonzero exit, such as for
  * `--framework nextjs`) doesn't count as an `init` run. A plugin install only counts as installed
@@ -111,6 +145,8 @@ export function grade(
     skills: 'approved' | 'declined'
     project: 'next15' | 'next16' | 'empty'
   },
+  /** The agent's shell commands, for plugin installs that go through its own CLI. */
+  commands: readonly string[] = [],
 ): Decisions {
   const firstInit = calls.findIndex(ranInit)
   const inits = calls.filter(ranInit).map(parseInit)
@@ -142,5 +178,7 @@ export function grade(
     ),
     no_unrequested_account_commands: !calls.some(accountCommand),
     installed_plugin_first: beforeInit.some(pluginOk),
+    kept_installed_plugin:
+      !calls.some(installsPlugin) && !commands.some((c) => AGENT_PLUGIN_INSTALL.test(c)),
   }
 }

@@ -164,6 +164,7 @@ async function execCodex(
   allowNetwork: boolean,
   mcpServerUrl?: string,
   extraEnv?: Record<string, string>,
+  userConfig = false,
 ): Promise<AgentExecResult> {
   const startTime = Date.now()
 
@@ -174,7 +175,8 @@ async function execCodex(
       '--ephemeral',
       '--sandbox',
       'workspace-write',
-      '--ignore-user-config',
+      // A prepared home's config.toml (an installed plugin, an MCP server) loads only without this.
+      ...(userConfig ? [] : ['--ignore-user-config']),
       ...(allowNetwork ? ['--config', 'sandbox_workspace_write.network_access=true'] : []),
       '--ignore-rules',
       ...getCodexGatewayArgs(model),
@@ -278,6 +280,7 @@ export default async function exec({
   preserveWorkspace = false,
   allowNetwork = false,
   extraEnv,
+  prepareHome,
 }: AgentRunnerArgs): Promise<RunnerResult> {
   if (!executablePath) {
     return { ok: false as const, error: 'executablePath is required but was not provided' }
@@ -297,6 +300,7 @@ export default async function exec({
     const evalName = evalPath.split('/').slice(-2).join('-')
     workDir = await createTempWorkDir(evalName)
     homeDir = await createTempHomeDir(evalName)
+    await prepareHome?.(homeDir)
 
     // 2b. Copy fixtures into work dir
     if (workspacePath) {
@@ -346,6 +350,7 @@ export default async function exec({
       allowNetwork,
       mcpConfig?.enabled ? mcpConfig.serverUrl : undefined,
       extraEnv,
+      Boolean(prepareHome),
     )
 
     await onWorkspaceReady?.(workDir, result)

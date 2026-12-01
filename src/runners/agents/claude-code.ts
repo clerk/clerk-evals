@@ -189,6 +189,7 @@ async function execClaude(
   extraEnv?: Record<string, string>,
   disallowedTools: string[] = [],
   claudeSettings?: Record<string, unknown>,
+  userConfig = false,
 ): Promise<AgentExecResult> {
   const startTime = Date.now()
 
@@ -200,8 +201,9 @@ async function execClaude(
       '--verbose',
       '--no-session-persistence',
       '--setting-sources',
-      'project',
-      '--strict-mcp-config',
+      userConfig ? 'user,project' : 'project',
+      // A prepared home's user MCP servers and plugin MCP servers load only without this.
+      ...(userConfig && !mcpConfigPath ? [] : ['--strict-mcp-config']),
       '--dangerously-skip-permissions',
       // Pin the agent model explicitly — the CLI flag wins over user settings
       // and session context, which otherwise select a model the eval API key
@@ -309,6 +311,7 @@ export default async function exec({
   extraEnv,
   disallowedTools,
   claudeSettings,
+  prepareHome,
 }: AgentRunnerArgs): Promise<RunnerResult> {
   if (!executablePath) {
     return { ok: false as const, error: 'executablePath is required but was not provided' }
@@ -329,6 +332,7 @@ export default async function exec({
     const evalName = evalPath.split('/').slice(-2).join('-')
     workDir = await createTempWorkDir(evalName)
     homeDir = await createTempHomeDir(evalName)
+    await prepareHome?.(homeDir)
 
     // 2b. Copy fixtures into work dir (before MCP/skills setup)
     if (workspacePath) {
@@ -384,6 +388,7 @@ export default async function exec({
       extraEnv,
       disallowedTools,
       claudeSettings,
+      Boolean(prepareHome),
     )
 
     await onWorkspaceReady?.(workDir, result)

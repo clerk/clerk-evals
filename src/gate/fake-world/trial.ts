@@ -9,6 +9,7 @@ import { redact } from '../agent-runs/redact'
 import { MODELS } from '../modes'
 import { trialPrompt as buildTrialPrompt } from '../scenarios'
 import { grade, type Decisions } from './grade'
+import type { StartState } from './start-state'
 import { createWorld, readCalls, readStubRequests, STUB_KEYS, type Call } from './world'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '../../..')
@@ -23,6 +24,10 @@ export type TrialInput = {
   skills: 'approved' | 'declined'
   prompt: string
   cliVersion: string
+  /** What the agent has before the session starts. Defaults to `none`. */
+  start?: StartState
+  /** The skill file under test, which the `plugin` state's Clerk plugin ships as `clerk-setup`. */
+  setupSkill?: string
   transcriptFile?: string
 }
 
@@ -67,6 +72,13 @@ export function foreignClerkKeys(project: string): string[] {
   })
 }
 
+/** ` tools/call clerk_sdk_snippet`, from the start of an MCP request body. */
+function mcpCall(body = ''): string {
+  const method = /"method"\s*:\s*"([^"]+)"/.exec(body)?.[1]
+  const tool = method === 'tools/call' ? /"name"\s*:\s*"([^"]+)"/.exec(body)?.[1] : undefined
+  return method ? ` ${method}${tool ? ` ${tool}` : ''}` : ''
+}
+
 function which(command: string): string {
   return execFileSync('which', [command], { encoding: 'utf8' }).trim()
 }
@@ -77,7 +89,12 @@ export function trialPrompt(input: Pick<TrialInput, 'skills' | 'fixture' | 'prom
 }
 
 export async function runTrial(input: TrialInput): Promise<TrialResult> {
-  const world = await createWorld({ cliVersion: input.cliVersion })
+  const world = await createWorld({
+    cliVersion: input.cliVersion,
+    start: input.start,
+    agent: input.agent,
+    setupSkill: input.setupSkill ?? input.prompt,
+  })
   let execution: AgentExecResult | undefined
   let clerkReached = false
   const runner = (await import(`@/src/runners/agents/${input.agent}`)).default as (
@@ -103,6 +120,7 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
       allowNetwork: false,
       disallowedTools: ['WebFetch', 'WebSearch'],
       claudeSettings: world.claudeSettings,
+      prepareHome: world.prepareHome,
       captureTranscript: true,
       onWorkspaceReady: async (workDir, exec) => {
         execution = exec
@@ -132,7 +150,9 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
           `${i + 1}. [${c.exit}] ${c.parent ? `(from ${c.parent}) ` : ''}${c.tool} ${c.argv.join(' ')}`,
       )
       .join('\n')
-    const stubLog = stubRequests.map((r) => `- ${r.kind} ${r.method} ${r.url}`).join('\n')
+    const stubLog = stubRequests
+      .map((r) => `- ${r.kind} ${r.method} ${r.url}${r.kind === 'mcp' ? mcpCall(r.body) : ''}`)
+      .join('\n')
     await writeFile(
       input.transcriptFile,
       redact(
@@ -145,7 +165,11 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
   return {
     status: graded ? 'completed' : 'error',
     decisions: graded
-      ? grade(calls, { agent: input.agent, skills: input.skills, project: input.fixture })
+      ? grade(
+          calls,
+          { agent: input.agent, skills: input.skills, project: input.fixture },
+          execution?.executedCommands ?? [],
+        )
       : undefined,
     calls: calls.map(({ tool, command, argv, exit, agents }) => ({
       tool,

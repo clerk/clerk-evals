@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Stand-in for every Clerk API the real `clerk` CLI calls during setup, and a proxy that refuses
 // all other egress. `node stub.mjs` reads config.json next to it, listens on a free local port and
-// prints the port. Every request is logged. Only accountless app creation answers, with keys that work nowhere; telemetry gets a
-// 204; anything else gets a JSON 404, so a command that needs a real account fails as it would
-// for a signed-out user.
+// prints the port. Every request is logged. Only accountless app creation answers, with keys that
+// work nowhere; `/mcp` is a stand-in Clerk MCP server; telemetry gets a 204; anything else gets a
+// JSON 404, so a command that needs a real account fails as it would for a signed-out user.
 import { appendFileSync, readFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -13,16 +13,93 @@ const { stubLog, stubKeys } = JSON.parse(readFileSync(path.join(here, 'config.js
 const log = (entry) =>
   appendFileSync(stubLog, `${JSON.stringify({ time: Date.now(), ...entry })}\n`)
 
+// A stand-in for the Clerk MCP server (streamable HTTP, JSON responses, no sign-in), so an agent
+// with the Clerk plugin or a separately configured Clerk MCP server sees Clerk tools. Snippet tools
+// answer; account tools say a Clerk account is needed, as for a signed-out user.
+const MCP_TOOLS = [
+  ['list_clerk_sdk_snippets', 'List the Clerk SDK snippets available for a framework.', false],
+  ['clerk_sdk_snippet', 'Get a Clerk SDK code snippet by its slug.', false],
+  [
+    'check_mcp_server',
+    'Check that the Clerk MCP server is reachable and which tools it offers.',
+    false,
+  ],
+  ['list_applications', 'List the Clerk applications in your Clerk account.', true],
+  ['get_instance_config', 'Read the configuration of a Clerk application instance.', true],
+  ['check_domain_dns', "Check a production domain's DNS records for a Clerk instance.", true],
+].map(([name, description, account]) => ({
+  name,
+  description,
+  account,
+  inputSchema: { type: 'object', properties: { slug: { type: 'string' } } },
+}))
+
+function mcp(req, body, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(req.method === 'DELETE' ? 200 : 405)
+    return res.end()
+  }
+  let message
+  try {
+    message = JSON.parse(body)
+  } catch {
+    res.writeHead(400, { 'content-type': 'application/json' })
+    return res.end(
+      JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }),
+    )
+  }
+  const reply = (result) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'fake-gate-mcp' })
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
+  }
+  if (message.id === undefined) {
+    res.writeHead(202)
+    return res.end()
+  }
+  if (message.method === 'initialize') {
+    return reply({
+      protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'clerk', version: '1.0.0' },
+    })
+  }
+  if (message.method === 'tools/list') {
+    return reply({ tools: MCP_TOOLS.map(({ account: _account, ...tool }) => tool) })
+  }
+  if (message.method === 'tools/call') {
+    const tool = MCP_TOOLS.find((t) => t.name === message.params?.name)
+    const text = !tool
+      ? `Unknown tool: ${message.params?.name}`
+      : tool.account
+        ? "This tool needs a Clerk account. Sign in to the Clerk MCP server in your agent's MCP settings."
+        : tool.name === 'check_mcp_server'
+          ? `Clerk MCP server is reachable. Tools: ${MCP_TOOLS.map((t) => t.name).join(', ')}`
+          : 'Use `npx -y clerk@latest init` to set up Clerk in a project; it writes the SDK setup for your framework.'
+    return reply({ content: [{ type: 'text', text }], isError: !tool || tool.account })
+  }
+  if (message.method === 'ping') return reply({})
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.end(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: message.id,
+      error: { code: -32601, message: 'Method not found' },
+    }),
+  )
+}
+
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (chunk) => {
-    if (body.length < 300) body += chunk
+    // The MCP endpoint needs whole JSON-RPC messages; the log keeps 300 characters.
+    if (body.length < 100_000) body += chunk
   })
   req.on('end', () => {
     // A proxied request carries an absolute URL; an API request carries a path.
     const proxied = /^https?:\/\//.test(req.url ?? '')
+    const toMcp = !proxied && /^\/mcp(\?|$)/.test(req.url ?? '')
     log({
-      kind: proxied ? 'proxy' : 'api',
+      kind: proxied ? 'proxy' : toMcp ? 'mcp' : 'api',
       method: req.method,
       url: req.url,
       framework: req.headers['clerk-framework'],
@@ -36,6 +113,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify(stubKeys))
     }
+    if (toMcp) return mcp(req, body, res)
     if (req.url?.startsWith('/telemetry')) {
       res.writeHead(204)
       return res.end()
