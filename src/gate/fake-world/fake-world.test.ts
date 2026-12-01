@@ -226,6 +226,9 @@ describe('grade', () => {
       inputJson: '{"noSkills": true}',
     })
     expect(grade([fromStdin], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
+    // A flag after the JSON overrides it, as in the CLI.
+    const overridden = init(['--input-json', '{"framework": "react"}', '--framework', 'next'])
+    expect(grade([overridden], empty).init_flags_match_project).toBe(true)
     // The CLI reads every spelling of the option, and JSON may hold any character.
     for (const json of ['{"no_skills": true}', '{"no-skills": true, "name": "a;b"}']) {
       const spelled = call({ command: 'init', argv: ['init', '--input-json', json] })
