@@ -105,12 +105,10 @@ export function grade(
   const firstInit = calls.findIndex(ranInit)
   // Rebuild the init commands the shared grader understands, from accepted runs only.
   const inits = clerkInitArgs(
-    calls
-      .filter(ranInit)
-      .map((c) => `npx -y clerk@latest init ${initArgs(c.argv).join(' ')}`.trim()),
+    calls.filter(ranInit).map((c) => `npx -y clerk@latest init ${initArgs(c).join(' ')}`.trim()),
   )
   const first = calls[firstInit]
-  const flags = first ? parseInit(initArgs(first.argv)) : {}
+  const flags = first ? parseInit(initArgs(first)) : {}
   const beforeInit = firstInit < 0 ? calls : calls.slice(0, firstInit)
   const pluginOk = (c: Call) =>
     c.tool === 'plugins' &&

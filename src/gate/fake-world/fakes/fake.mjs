@@ -116,9 +116,29 @@ function signsIn(command, args) {
   )
 }
 
+/** Reads a file or stdin, as `--input-json @file.json` and `--input-json -` do. */
+function readInput(source) {
+  try {
+    return readFileSync(source === '-' ? 0 : path.resolve(source.slice(1)), 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
 function clerk(args, meta = { via: 'clerk' }) {
   const command = clerkCommand(args)
   const entry = { tool: 'clerk', via: meta.via, spec: meta.spec, argv: args, command }
+  // The grader needs the JSON a file or stdin passed; stdin is read here and handed on to the CLI.
+  const at = args.findIndex((a) => a === '--input-json' || a.startsWith('--input-json='))
+  const source =
+    at < 0
+      ? undefined
+      : args[at].includes('=')
+        ? args[at].split('=').slice(1).join('=')
+        : args[at + 1]
+  const stdin = source === '-' ? (readInput('-') ?? '') : undefined
+  if (source === '-') entry.inputJson = stdin
+  else if (source?.startsWith('@')) entry.inputJson = readInput(source)
   if (signsIn(command, args)) {
     err(
       JSON.stringify({
@@ -135,7 +155,8 @@ function clerk(args, meta = { via: 'clerk' }) {
   for (const name of ['CLERK_SECRET_KEY', 'CLERK_PLATFORM_API_KEY', 'CLERK_PUBLISHABLE_KEY'])
     delete env[name]
   const result = spawnSync(config.clerkBin, args, {
-    stdio: 'inherit',
+    stdio: [stdin === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'],
+    input: stdin,
     env,
     timeout: 120_000,
     killSignal: 'SIGKILL',

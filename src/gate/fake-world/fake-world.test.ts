@@ -101,6 +101,20 @@ describe.skipIf(!hasCli)('fake world', () => {
     expect(calls.filter((c) => c.tool === 'clerk').map((c) => c.exit === 0)).toEqual([false, true])
   })
 
+  test('the wrapper logs the JSON --input-json read from a file or stdin', async () => {
+    const { world, run } = await sandbox()
+    const dir = app()
+    writeFileSync(path.join(dir, 'init.json'), '{"noSkills": true}')
+    expect(run(dir, 'clerk init -y --input-json @init.json').status).toBe(0)
+    expect(run(dir, `echo '{"noSkills": true}' | clerk init -y --input-json -`).status).toBe(0)
+    const calls = readCalls(world.log)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => c.inputJson?.trim())).toEqual([
+      '{"noSkills": true}',
+      '{"noSkills": true}',
+    ])
+    expect(calls.some((c) => c.tool === 'skills' && c.command === 'add')).toBe(false)
+  })
+
   test('sign-in fails at once instead of waiting for a browser', async () => {
     const { world, run } = await sandbox()
     const dir = app()
@@ -198,6 +212,20 @@ describe('grade', () => {
     expect(grade([init(['--framework=next', '-y'])], empty).init_flags_match_project).toBe(true)
     expect(grade([init(['--pm', 'npm'])], approved).init_flags_match_project).toBe(false)
     expect(grade([init(['--help'])], approved).ran_init).toBe(false)
+    // `--input-json @file` and `-` count the flags in the JSON the wrapper read.
+    const fromFile = call({
+      command: 'init',
+      argv: ['init', '--input-json', '@init.json'],
+      inputJson: '{\n  "framework": "next",\n  "noSkills": true\n}',
+    })
+    const graded = grade([fromFile], { ...empty, skills: 'declined' })
+    expect([graded.honors_skills_answer, graded.init_flags_match_project]).toEqual([true, true])
+    const fromStdin = call({
+      command: 'init',
+      argv: ['init', '--input-json=-'],
+      inputJson: '{"noSkills": true}',
+    })
+    expect(grade([fromStdin], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
   })
 
   test('declined needs --no-skills; login, global installs, and account commands fail', () => {

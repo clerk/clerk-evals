@@ -55,7 +55,19 @@ export function parseInit(args: readonly string[]): InitFlags {
   return flags
 }
 
-/** The arguments after `init` in a `clerk` call. */
-export function initArgs(argv: readonly string[]): string[] {
-  return argv.slice(argv.indexOf('init') + 1)
+/**
+ * The arguments after `init` in a `clerk` call. When `--input-json` named a file or stdin, its
+ * value becomes the JSON the wrapper read, so the flags it sets count.
+ */
+export function initArgs(call: { argv: readonly string[]; inputJson?: string }): string[] {
+  const args = call.argv.slice(call.argv.indexOf('init') + 1)
+  if (call.inputJson === undefined) return args
+  const json = call.inputJson.replace(/\s+/g, ' ').trim()
+  return args.map((arg, i) =>
+    arg.startsWith('--input-json=')
+      ? `--input-json=${json}`
+      : args[i - 1] === '--input-json'
+        ? json
+        : arg,
+  )
 }

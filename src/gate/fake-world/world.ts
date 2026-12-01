@@ -210,6 +210,8 @@ export type Call = {
   exit: number
   /** `clerk` when the real CLI made this call, such as the `npm install` inside `clerk init`. */
   parent?: string
+  /** The JSON `clerk --input-json @file.json` or `--input-json -` passed. */
+  inputJson?: string
   agents?: string[]
   package?: string
   packages?: string[]
