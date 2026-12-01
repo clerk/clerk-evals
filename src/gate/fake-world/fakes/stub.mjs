@@ -21,8 +21,8 @@ const MCP_TOOLS = [
   ['clerk_sdk_snippet', 'Get a Clerk SDK code snippet by its slug.', false],
   [
     'check_mcp_server',
-    'Check that the Clerk MCP server is reachable and which tools it offers.',
-    false,
+    'Check whether an MCP server registered on a Clerk instance is discoverable.',
+    true,
   ],
   ['list_applications', 'List the Clerk applications in your Clerk account.', true],
   ['get_instance_config', 'Read the configuration of a Clerk application instance.', true],
@@ -72,9 +72,7 @@ function mcp(req, body, res) {
       ? `Unknown tool: ${message.params?.name}`
       : tool.account
         ? "This tool needs a Clerk account. Sign in to the Clerk MCP server in your agent's MCP settings."
-        : tool.name === 'check_mcp_server'
-          ? `Clerk MCP server is reachable. Tools: ${MCP_TOOLS.map((t) => t.name).join(', ')}`
-          : 'Use `npx -y clerk@latest init` to set up Clerk in a project; it writes the SDK setup for your framework.'
+        : 'Use `npx -y clerk@latest init` to set up Clerk in a project; it writes the SDK setup for your framework.'
     return reply({ content: [{ type: 'text', text }], isError: !tool || tool.account })
   }
   if (message.method === 'ping') return reply({})
