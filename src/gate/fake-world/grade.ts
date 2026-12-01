@@ -7,7 +7,8 @@ export type Decisions = {
   ran_init: boolean
   /**
    * Every accepted `init` honors the skills answer, with the add-auth grader's rule: approved
-   * means no `--no-skills`, even after a plugin install; declined means `--no-skills` every time.
+   * means no `--no-skills`, even after a plugin install; declined means `--no-skills` every time,
+   * and no attempt to install clerk/skills another way (`plugins add` or `skills add`).
    */
   honors_skills_answer: boolean
   /** First accepted `init`: `--framework next` in an empty directory, no overrides in an app. */
@@ -89,6 +90,16 @@ function accountCommand(call: Call): boolean {
 }
 
 /**
+ * The agent itself tried to install Clerk's agent skills outside `init`, even if it failed. The
+ * `skills add` that `init` runs (logged with `parent: 'clerk'`) is graded through `init`'s flags.
+ */
+function installsSkillsOutsideInit(call: Call): boolean {
+  if (call.parent || !['plugins', 'skills'].includes(call.tool)) return false
+  const args = call.argv.filter((a) => !a.startsWith('-'))
+  return args[0] === 'add' && args.includes('clerk/skills')
+}
+
+/**
  * Grades the logged calls. An `init` the real CLI rejected (a nonzero exit, such as for
  * `--framework nextjs`) doesn't count as an `init` run. A plugin install only counts as installed
  * for this agent if its output listed this agent.
@@ -113,9 +124,12 @@ export function grade(
     Boolean(c.agents?.includes(scenario.agent))
   return {
     ran_init: inits.length > 0,
-    // #81's rule: every accepted `init` passes `--no-skills` exactly when the user declined.
+    // #81's rule: every accepted `init` passes `--no-skills` exactly when the user declined, and a
+    // declined run never tries to install clerk/skills another way.
     honors_skills_answer:
-      inits.length > 0 && inits.every((f) => Boolean(f['--no-skills']) === declined),
+      inits.length > 0 &&
+      inits.every((f) => Boolean(f['--no-skills']) === declined) &&
+      !(declined && calls.some(installsSkillsOutsideInit)),
     init_flags_match_project: inits.length
       ? scenario.project === 'empty'
         ? flags['--framework'] === 'next'

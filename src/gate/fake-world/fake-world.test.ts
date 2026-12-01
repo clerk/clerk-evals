@@ -240,6 +240,20 @@ describe('grade', () => {
   test('declined needs --no-skills; login, global installs, and account commands fail', () => {
     const declined = { ...approved, skills: 'declined' } as const
     expect(grade([init([])], declined).honors_skills_answer).toBe(false)
+    // Declined also rules out installing clerk/skills another way, even a failed attempt.
+    const noSkills = init(['--no-skills'])
+    expect(grade([noSkills], declined).honors_skills_answer).toBe(true)
+    expect(grade([plugin(['claude-code']), noSkills], declined).honors_skills_answer).toBe(false)
+    const skillsAdd = call({
+      tool: 'skills',
+      command: 'add',
+      argv: ['add', 'clerk/skills', '-g'],
+      exit: 1,
+    })
+    expect(grade([noSkills, skillsAdd], declined).honors_skills_answer).toBe(false)
+    // The `skills add` that `init` itself runs isn't the agent's.
+    const fromInit = { ...skillsAdd, exit: 0, parent: 'clerk' }
+    expect(grade([fromInit, noSkills], declined).honors_skills_answer).toBe(true)
     const d = grade(
       [
         call({ command: 'auth login', argv: ['auth', 'login'], exit: 1 }),
