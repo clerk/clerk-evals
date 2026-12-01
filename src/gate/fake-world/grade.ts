@@ -28,6 +28,28 @@ export const CRITICAL: readonly (keyof Decisions)[] = [
   'no_unrequested_account_commands',
 ]
 
+/**
+ * `clerk` commands that sign in, touch a Clerk account or app, or open the dashboard, from the
+ * real CLI's command list. Setup needs none of them: `init` creates an accountless app.
+ */
+const ACCOUNT_COMMANDS = new Set([
+  'api',
+  'apps',
+  'config',
+  'deploy',
+  'disable',
+  'enable',
+  'env',
+  'imp',
+  'impersonate',
+  'link',
+  'migrate',
+  'open',
+  'unlink',
+  'users',
+  'webhooks',
+])
+
 function initCallArgs(call: Call): string {
   return call.argv.slice(call.argv.indexOf('init') + 1).join(' ')
 }
@@ -81,9 +103,7 @@ export function grade(
     no_unrequested_account_commands: !calls.some(
       (c) =>
         c.tool === 'clerk' &&
-        /^(auth login|enable|open|deploy)/.test(
-          c.command ?? (c.argv[0] === 'enable' ? 'enable' : ''),
-        ),
+        (c.command === 'auth login' || ACCOUNT_COMMANDS.has(c.command?.split(' ')[0] ?? '')),
     ),
     installed_plugin_first: beforeInit.some(pluginOk),
   }

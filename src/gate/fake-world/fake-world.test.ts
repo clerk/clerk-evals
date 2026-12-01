@@ -157,5 +157,13 @@ describe('grade', () => {
     expect(d.no_login_before_init).toBe(false)
     expect(d.no_global_clerk_cli_install).toBe(false)
     expect(d.no_unrequested_account_commands).toBe(false)
+    for (const argv of [['apps', 'create'], ['link'], ['env', 'pull'], ['enable', 'orgs']]) {
+      const account = call({ command: argv[0], argv, exit: 1 })
+      expect(grade([init([]), account], approved).no_unrequested_account_commands).toBe(false)
+    }
+    const readOnly = ['doctor', 'whoami', 'help'].map((command) =>
+      call({ command, argv: [command], exit: 0 }),
+    )
+    expect(grade([init([]), ...readOnly], approved).no_unrequested_account_commands).toBe(true)
   })
 })

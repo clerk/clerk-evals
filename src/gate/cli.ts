@@ -166,10 +166,15 @@ async function prepare(): Promise<void> {
   const mainDir = required('main-dir')
   const out = required('out')
   await mkdir(out, { recursive: true })
+  // The base branch's cases always run, so a PR can't drop the case its prompt change breaks,
+  // or skip the gate by deleting the scenario file.
+  const mainScenarioText =
+    scope === 'nightly' ? undefined : readOptional(mainDir, SCENARIO_FILES[repo])
   // Smoke tests can run against a PR that predates its repository's scenario file.
   const fallback = values['fallback-scenarios']
   const scenarioText =
     readOptional(headDir, SCENARIO_FILES[repo]) ??
+    mainScenarioText ??
     (fallback ? readFileSync(fallback, 'utf8') : undefined)
   if (!scenarioText) {
     await output({
@@ -181,9 +186,6 @@ async function prepare(): Promise<void> {
     return
   }
   const headScenarios = parseScenarioFile(scenarioText)
-  // The base branch's cases always run, so a PR can't drop the case its prompt change breaks.
-  const mainScenarioText =
-    scope === 'nightly' ? undefined : readOptional(mainDir, SCENARIO_FILES[repo])
   const mainScenarios = mainScenarioText ? parseScenarioFile(mainScenarioText) : undefined
   const scenarios = mergeScenarioFiles(
     headScenarios,
