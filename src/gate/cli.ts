@@ -215,6 +215,13 @@ async function prepare(): Promise<void> {
   })
 }
 
+function currentRunUrl(): string | undefined {
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env
+  return GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID
+    ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`
+    : undefined
+}
+
 async function runShardCommand(): Promise<void> {
   requireGatewayCredential()
   const plan = readPlan()
@@ -222,11 +229,7 @@ async function runShardCommand(): Promise<void> {
   const variant = plan.prompts.variants.find((candidate) => candidate.id === shard.variant)
   if (!variant || !plan.versions) throw new Error(`Plan has no prompt or versions for ${shard.id}`)
   const out = required('out')
-  const server = process.env.GITHUB_SERVER_URL
-  const runUrl =
-    server && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
-      ? `${server}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
-      : undefined
+  const runUrl = currentRunUrl()
   const results = await runShard({
     shard,
     variant,
@@ -316,7 +319,7 @@ async function decide(): Promise<void> {
     versions,
     headSha: values['head-sha'] ?? '',
     mainSha: values['main-sha'] ?? '',
-    runUrl: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    runUrl: currentRunUrl() ?? '',
     links: await transcriptLinks(plan, results),
     reusedBaselines: plan.cells.filter((cell) => resultsFor(plan.cached, cell, 'main').length)
       .length,

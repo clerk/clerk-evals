@@ -109,7 +109,9 @@ export function judgeGate(
   return {
     outcome: 'pass',
     cells: verdicts,
-    description: truncate(`No regression in ${verdicts.length} cells`),
+    description: truncate(
+      `No regression in ${verdicts.length} ${verdicts.length === 1 ? 'cell' : 'cells'}`,
+    ),
   }
 }
 
@@ -166,7 +168,7 @@ export function renderSummary(input: {
       .map(([agent, version]) => `${agent} ${version} (${input.versions.models[agent]})`)
       .join(
         '; ',
-      )}. [Run](${input.runUrl})${input.reusedBaselines ? `; reused \`main\` results for ${input.reusedBaselines} cells` : ''}.`,
+      )}.${input.runUrl ? ` [Run](${input.runUrl})` : ''}${input.reusedBaselines ? `; reused \`main\` results for ${input.reusedBaselines} cells` : ''}.`,
     '',
     `Cells show PR / \`main\` passes. ❌ blocks: the PR passes at least ${BLOCKING_DEFICIT} fewer of ${MAX_TRIALS} trials. ⚠️ is a smaller drop. A cell with a failure gets up to ${MAX_TRIALS} trials per side.`,
   ]
