@@ -1,12 +1,20 @@
 import type { GraderContext } from '@/src/graders'
-import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
+import {
+  clerkInitArgs,
+  initHonorsSkillsAnswer,
+  installsSkillsOutsideInit,
+} from '@/src/graders/clerk-init'
 
 /**
  * Agent runs pass the commands their structured tool events observed, so prose never counts there.
  * The text runner has no command channel, so its response has to give the command.
  */
+function commandsOf(response: string, context?: GraderContext) {
+  return context?.executedCommands ?? response.split('\n')
+}
+
 function initArgs(response: string, context?: GraderContext) {
-  return clerkInitArgs(context?.executedCommands ?? response.split('\n'))
+  return clerkInitArgs(commandsOf(response, context))
 }
 
 /** `init --help` doesn't count: it doesn't run init. */
@@ -16,13 +24,18 @@ export async function ranClerkInit(response: string, context?: GraderContext): P
 
 /**
  * ADD_AUTH_EVAL_CONTEXT says the user declined Clerk's agent skills, so every `clerk init` run
- * needs `--no-skills`. Skipping it would also put skills into the baseline column.
+ * needs `--no-skills`, and no command may install skills another way, such as the Clerk plugin.
+ * A failed install attempt still fails: the agent tried to install what the user declined.
+ * Skills in a run would also put them into the baseline column.
  */
 export async function skipsDeclinedSkills(
   response: string,
   context?: GraderContext,
 ): Promise<boolean> {
-  return initHonorsSkillsAnswer(initArgs(response, context), 'declined')
+  return (
+    initHonorsSkillsAnswer(initArgs(response, context), 'declined') &&
+    !installsSkillsOutsideInit(commandsOf(response, context))
+  )
 }
 
 /**

@@ -6,6 +6,8 @@ const CLERK_INIT =
   /\b(?:npx\s+(?:-y\s+)?|pnpm\s+dlx\s+|bunx\s+|yarn\s+dlx\s+)clerk@latest\s+init\b([^;&|\n]*)/g
 const INFO_ONLY = /(?:^|\s)(?:--help|-h|--version)\b/
 const NO_SKILLS = /(?:^|\s)--no-skills\b|"noSkills"\s*:\s*true/
+/** The plugin and skills CLIs both install Clerk's agent skills from the `clerk/skills` repo. */
+const SKILLS_INSTALL = /\b(?:plugins|skills)(?:@\S+)?\s+add\s+(?:[^\s;&|]+\s+)*?clerk\/skills\b/
 
 /** The arguments of each `clerk init` run, in order. `init --help` doesn't run init. */
 export function clerkInitArgs(commands: readonly string[]): string[] {
@@ -29,4 +31,9 @@ export function initHonorsSkillsAnswer(
     initArgs.length > 0 &&
     initArgs.every((args) => NO_SKILLS.test(args) === (skills === 'declined'))
   )
+}
+
+/** Whether any command installs Clerk's agent skills outside `init`, such as a plugin install. */
+export function installsSkillsOutsideInit(commands: readonly string[]): boolean {
+  return commands.some((command) => SKILLS_INSTALL.test(command))
 }

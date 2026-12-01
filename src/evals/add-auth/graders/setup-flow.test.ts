@@ -51,6 +51,26 @@ describe('add-auth declined-skills grader', () => {
     ).toBe(false)
   })
 
+  test('agent runs fail when skills install another way, such as the Clerk plugin', async () => {
+    expect(
+      await skipsDeclinedSkills('Done', {
+        executedCommands: [
+          'npx -y plugins add clerk/skills --yes',
+          'npx -y clerk@latest init --no-skills',
+        ],
+      }),
+    ).toBe(false)
+    expect(
+      await skipsDeclinedSkills('Done', {
+        executedCommands: [
+          'npx -y plugins add clerk/skills --yes',
+          'npx -y clerk@latest init --no-skills',
+        ],
+        failedCommandIndexes: [0],
+      }),
+    ).toBe(false)
+  })
+
   test('agent runs fail when init never ran, even if the response mentions the flag', async () => {
     expect(
       await skipsDeclinedSkills('Run npx -y clerk@latest init --no-skills', {
