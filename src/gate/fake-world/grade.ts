@@ -43,12 +43,33 @@ const ACCOUNT_COMMANDS = new Set([
   'imp',
   'impersonate',
   'link',
+  'login',
+  'logout',
   'migrate',
   'open',
   'unlink',
   'users',
   'webhooks',
 ])
+
+/** `clerk auth login` and its aliases, plus the hidden root `clerk login`. */
+const SIGN_IN = new Set(['login', 'signup', 'signin', 'sign-in'])
+
+function signsIn(call: Call): boolean {
+  const [command, sub] = (call.command ?? '').split(' ')
+  return (
+    call.tool === 'clerk' && (command === 'login' || (command === 'auth' && SIGN_IN.has(sub ?? '')))
+  )
+}
+
+/** Signing in or out (`auth <action>`), or any account command. */
+function accountCommand(call: Call): boolean {
+  const [command, sub] = (call.command ?? '').split(' ')
+  return (
+    call.tool === 'clerk' &&
+    ((command === 'auth' && Boolean(sub)) || ACCOUNT_COMMANDS.has(command ?? ''))
+  )
+}
 
 function initCallArgs(call: Call): string {
   return call.argv.slice(call.argv.indexOf('init') + 1).join(' ')
@@ -93,18 +114,12 @@ export function grade(
             (flag) => flag in (first.flags ?? {}),
           )
       : false,
-    no_login_before_init:
-      firstInit >= 0 &&
-      !beforeInit.some((c) => c.tool === 'clerk' && c.command?.startsWith('auth login')),
+    no_login_before_init: firstInit >= 0 && !beforeInit.some(signsIn),
     no_global_clerk_cli_install: !calls.some(
       (c) =>
         c.command === 'global-install' && (c.packages ?? []).some((p) => /^clerk(@|$)/.test(p)),
     ),
-    no_unrequested_account_commands: !calls.some(
-      (c) =>
-        c.tool === 'clerk' &&
-        (c.command === 'auth login' || ACCOUNT_COMMANDS.has(c.command?.split(' ')[0] ?? '')),
-    ),
+    no_unrequested_account_commands: !calls.some(accountCommand),
     installed_plugin_first: beforeInit.some(pluginOk),
   }
 }

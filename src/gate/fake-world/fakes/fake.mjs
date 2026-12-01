@@ -281,6 +281,12 @@ function clerk(args, meta = { via: 'clerk' }) {
     err('Not logged in. Run `clerk auth login` to sign in.')
     exit({ ...entry, command: 'whoami' }, 1)
   }
+  if (command === 'login' || command === 'logout') {
+    err(
+      'Opening the browser to sign in is not possible in this environment. Run `clerk auth login` in an interactive terminal.',
+    )
+    exit({ ...entry, command }, 1)
+  }
   if (command === 'auth') {
     err(
       'Opening the browser to sign in is not possible in this environment. Run `clerk auth login` in an interactive terminal.',

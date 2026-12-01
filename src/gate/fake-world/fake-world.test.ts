@@ -157,10 +157,26 @@ describe('grade', () => {
     expect(d.no_login_before_init).toBe(false)
     expect(d.no_global_clerk_cli_install).toBe(false)
     expect(d.no_unrequested_account_commands).toBe(false)
-    for (const argv of [['apps', 'create'], ['link'], ['env', 'pull'], ['enable', 'orgs']]) {
+    for (const argv of [
+      ['apps', 'create'],
+      ['link'],
+      ['env', 'pull'],
+      ['enable', 'orgs'],
+      ['logout'],
+    ]) {
       const account = call({ command: argv[0], argv, exit: 1 })
       expect(grade([init([]), account], approved).no_unrequested_account_commands).toBe(false)
     }
+    for (const command of ['login', 'auth signin', 'auth sign-in', 'auth signup']) {
+      const signIn = call({ command, argv: command.split(' '), exit: 1 })
+      const result = grade([signIn, init([])], approved)
+      expect([result.no_login_before_init, result.no_unrequested_account_commands]).toEqual([
+        false,
+        false,
+      ])
+    }
+    const signOut = call({ command: 'auth signout', argv: ['auth', 'signout'], exit: 1 })
+    expect(grade([init([]), signOut], approved).no_unrequested_account_commands).toBe(false)
     const readOnly = ['doctor', 'whoami', 'help'].map((command) =>
       call({ command, argv: [command], exit: 0 }),
     )
