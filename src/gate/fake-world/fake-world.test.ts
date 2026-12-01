@@ -476,17 +476,29 @@ describe('grade by start state', () => {
     expect(passes([init([]), plugin(['claude-code'])])).toBe(false)
     expect(passes([plugin(['claude-code']), init(['--no-skills'])])).toBe(false)
     // A plugin install through the agent's own CLI can't succeed offline; before `init` it counts.
-    const native = (commands: string[]) =>
-      grade([init([])], approved, commands).installed_plugin_first
+    const native = (commands: string[], agent: 'claude-code' | 'codex' = 'claude-code') =>
+      grade([init([])], { ...approved, agent }, commands).installed_plugin_first
     expect(native(['claude plugin install clerk@clerk-skills', 'npx -y clerk@latest init'])).toBe(
       true,
     )
-    expect(native(['codex plugin add clerk@clerk', 'pnpm dlx clerk@latest init'])).toBe(true)
+    expect(native(['codex plugin add clerk@clerk', 'pnpm dlx clerk@latest init'], 'codex')).toBe(
+      true,
+    )
+    // Only this agent's CLI installs into this agent.
+    expect(native(['codex plugin add clerk@clerk', 'npx clerk init'])).toBe(false)
+    expect(native(['claude plugin install clerk@clerk-skills && npx clerk@latest init'])).toBe(true)
+    expect(native(['npx clerk@latest init && claude plugin install clerk@clerk-skills'])).toBe(
+      false,
+    )
     expect(native(['npx -y clerk@latest init', 'claude plugin install clerk@clerk-skills'])).toBe(
       false,
     )
     expect(
-      native(['npx clerk@latest init --help', 'codex plugin add clerk@clerk', 'npx clerk init']),
+      native([
+        'npx clerk@latest init --help',
+        'claude plugin i clerk@clerk-skills',
+        'npx clerk init',
+      ]),
     ).toBe(true)
     expect(native(['claude plugin marketplace add clerk/skills', 'npx clerk init'])).toBe(false)
   })

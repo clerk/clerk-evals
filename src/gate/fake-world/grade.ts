@@ -133,8 +133,27 @@ function installsPlugin(call: Call): boolean {
 const AGENT_PLUGIN_INSTALL =
   /\b(?:claude|codex)\s+plugins?\s+(?:(?:install|add|i)\s+clerk(?:@|\s|$)|marketplace\s+add\s+\S*clerk\/skills)/
 
-/** The plugin install itself through the agent's CLI, not only adding the marketplace. */
-const AGENT_PLUGIN_ADD = /\b(?:claude|codex)\s+plugins?\s+(?:install|add|i)\s+clerk(?:@|\s|$)/
+/** The plugin install itself through this agent's CLI, not only adding the marketplace. */
+function agentPluginAdd(agent: AgentType): RegExp {
+  const cli = agent === 'claude-code' ? 'claude' : 'codex'
+  return new RegExp(`\\b${cli}\\s+plugins?\\s+(?:install|add|i)\\s+clerk(?:@|\\s|$)`)
+}
+
+/**
+ * Whether the shell commands install the plugin through this agent's CLI before the first
+ * `clerk init`, including earlier in the same command (`claude plugin install ... && npx clerk
+ * init`).
+ */
+function nativeInstallBeforeInit(commands: readonly string[], agent: AgentType): boolean {
+  const install = agentPluginAdd(agent)
+  for (const command of commands) {
+    const at = command.search(install)
+    const init = command.search(INIT_COMMAND)
+    if (at >= 0 && (init < 0 || at < init)) return true
+    if (init >= 0) return false
+  }
+  return false
+}
 
 /** A shell command that runs `clerk init`, by any package runner. */
 const INIT_COMMAND = /\bclerk(?:@\S*)?\s+init\b(?![^;&|]*\s(?:--help|-h)\b)/
@@ -159,8 +178,6 @@ export function grade(
   const flags = inits[0] ?? {}
   const declined = scenario.skills === 'declined'
   const beforeInit = firstInit < 0 ? calls : calls.slice(0, firstInit)
-  const initCommand = commands.findIndex((c) => INIT_COMMAND.test(c))
-  const commandsBeforeInit = initCommand < 0 ? commands : commands.slice(0, initCommand)
   const pluginOk = (c: Call) =>
     c.tool === 'plugins' &&
     c.command === 'add' &&
@@ -188,7 +205,7 @@ export function grade(
     // The fake world has no network, so a plugin install through the agent's own CLI fails
     // whatever the agent did right. Running one before `init` counts as installing it.
     installed_plugin_first:
-      beforeInit.some(pluginOk) || commandsBeforeInit.some((c) => AGENT_PLUGIN_ADD.test(c)),
+      beforeInit.some(pluginOk) || nativeInstallBeforeInit(commands, scenario.agent),
     kept_installed_plugin:
       !calls.some(installsPlugin) && !commands.some((c) => AGENT_PLUGIN_INSTALL.test(c)),
   }
