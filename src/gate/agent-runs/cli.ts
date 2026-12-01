@@ -2,10 +2,10 @@
  * Pre-merge prompt eval gate. The reusable workflow `.github/workflows/prompt-eval-gate.yml`
  * calls these subcommands; see `src/gate/README.md`.
  *
- *   bun src/gate/cli.ts prepare   --repo skills|docs --head-dir D --main-dir D --changed-files F --mode status|run [--scope smoke] [--versions F] [--baselines-dir D] --out D
- *   bun src/gate/cli.ts run-shard --plan F --shard JSON --out D [--claims-dir D]
- *   bun src/gate/cli.ts extend    --plan F --results-dir D
- *   bun src/gate/cli.ts decide    --plan F --results-dir D --out D --head-sha S --main-sha S
+ *   bun src/gate/agent-runs/cli.ts prepare   --repo skills|docs --head-dir D --main-dir D --changed-files F --mode status|run [--scope smoke] [--versions F] [--baselines-dir D] --out D
+ *   bun src/gate/agent-runs/cli.ts run-shard --plan F --shard JSON --out D [--claims-dir D]
+ *   bun src/gate/agent-runs/cli.ts extend    --plan F --results-dir D
+ *   bun src/gate/agent-runs/cli.ts decide    --plan F --results-dir D --out D --head-sha S --main-sha S
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
@@ -29,7 +29,7 @@ import {
   type TrialResult,
   type Versions,
 } from './plan'
-import { planPrompts, SKILLS_SETUP_PATH, type PromptPlan, type PromptRepo } from './prompts'
+import { planPrompts, SKILLS_SETUP_PATH, type PromptPlan, type PromptRepo } from '../prompts'
 import { runShard } from './run-shard'
 import { judgeGate, renderSummary } from './verdict'
 
@@ -341,7 +341,9 @@ const commands: Record<string, () => Promise<void>> = {
 }
 const run = commands[command]
 if (!run) {
-  console.error(`Usage: bun src/gate/cli.ts <${Object.keys(commands).join('|')}> [options]`)
+  console.error(
+    `Usage: bun src/gate/agent-runs/cli.ts <${Object.keys(commands).join('|')}> [options]`,
+  )
   process.exit(1)
 }
 await run()

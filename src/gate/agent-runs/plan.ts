@@ -10,7 +10,7 @@ import {
   TRIALS_PER_SHARD,
   type SkillsContext,
 } from './config'
-import { sha256, type PromptVariant } from './prompts'
+import { sha256, type PromptVariant } from '../prompts'
 
 export type Side = 'pr' | 'main'
 

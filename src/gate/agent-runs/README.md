@@ -23,7 +23,7 @@ The PR's prompt against the base branch's, in the same run, on the same Clerk CL
 
 - **Prompts:** clerk/skills' `SKILL.md` without frontmatter; clerk/clerk's `cli-setup.md` with the Next.js quickstart hint appended (as the Docs Next.js card ships it) and `nextjs-quickstart.md` as-is.
 - **Cells (12 per changed prompt):** Claude Code (`claude-sonnet-5-5`) and Codex (`gpt-5.6-sol`) × the A/B fixtures in `src/experiments/nextjs-prompt-ab/fixtures` (Next.js 15, Next.js 16, an empty directory) × skills approved (`SKILLS_APPROVED_EVAL_CONTEXT`) or declined (`ADD_AUTH_EVAL_CONTEXT`).
-- **Critical checks:** the A/B harness's `CRITICAL_CHECKS`. `appropriate_init_flags` grades the cell's skills answer (`src/gate/graders/`).
+- **Critical checks:** the A/B harness's `CRITICAL_CHECKS`. `appropriate_init_flags` grades the cell's skills answer (`src/gate/agent-runs/graders/`).
 - **Trials:** 3 per side per cell. A cell where any critical check fails on either side gets more trials on both sides, up to 10.
 - **Blocks when** a critical check passes at least 2 fewer times out of 10 on the PR than on the base branch (`BLOCKING_DEFICIT` in `config.ts`; rates are compared when trial counts differ). A 1-trial drop shows as a warning.
 - **Infrastructure errors** (any runner error except an agent timeout, including the CLI's "Could not set up development keys") retry once. A repeat makes the cell inconclusive, and so does a crashed job; the status then fails with "Inconclusive", not "Regression". Timeouts count as failed trials.
@@ -46,10 +46,10 @@ Every trial creates an accountless Clerk app: 36 per changed prompt when the bas
 
 ```bash
 # Plan from two directories that hold the PR's and the base branch's prompt files
-bun src/gate/cli.ts prepare --repo skills --head-dir <pr> --main-dir <base> --changed-files <list> --mode run --scope smoke --versions <versions.json> --out <dir>
+bun src/gate/agent-runs/cli.ts prepare --repo skills --head-dir <pr> --main-dir <base> --changed-files <list> --mode run --scope smoke --versions <versions.json> --out <dir>
 # Run one shard from the plan's matrix; keep claim files (credentials) in a git-ignored directory
-bun src/gate/cli.ts run-shard --plan <dir>/plan.json --shard '<shard json>' --out prompt-gate-out/pr --claims-dir prompt-gate-claims
-bun src/gate/cli.ts decide --plan <dir>/plan.json --results-dir prompt-gate-out --out <dir>
+bun src/gate/agent-runs/cli.ts run-shard --plan <dir>/plan.json --shard '<shard json>' --out prompt-gate-out/pr --claims-dir prompt-gate-claims
+bun src/gate/agent-runs/cli.ts decide --plan <dir>/plan.json --results-dir prompt-gate-out --out <dir>
 ```
 
 `versions.json` holds `cliVersion`, `agentVersions`, and `harnessSha`. The smoke workflow (`prompt-eval-gate-smoke.yml`) runs one cell with one trial per side against a clerk/skills PR and posts nothing.

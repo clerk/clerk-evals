@@ -1,5 +1,5 @@
 import { BLOCKING_DEFICIT, GATE_COMMENT_MARKER, GATE_CRITICAL_CHECKS, MAX_TRIALS } from './config'
-import type { PromptPlan, PromptVariant } from './prompts'
+import type { PromptPlan, PromptVariant } from '../prompts'
 import { cellKey, cellLabel, resultsFor, type Cell, type Side, type TrialResult } from './plan'
 
 export type CheckOutcome = 'ok' | 'warning' | 'regression'

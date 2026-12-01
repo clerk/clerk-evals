@@ -7,11 +7,11 @@ import type { RunnerResult } from '@/src/interfaces'
 import type { AgentExecResult, AgentRunnerArgs } from '@/src/interfaces/agent'
 import { buildAgentPrompt, buildAgentTranscript } from '@/src/runners/agents/shared'
 import { GATE_CRITICAL_CHECKS } from './config'
-import { gatePrompt, type PromptVariant } from './prompts'
+import { gatePrompt, type PromptVariant } from '../prompts'
 import type { Shard, TrialResult, Versions } from './plan'
 import { redact } from './redact'
 
-const REPO_ROOT = path.resolve(import.meta.dir, '../..')
+const REPO_ROOT = path.resolve(import.meta.dir, '../../..')
 const EXPERIMENT = path.join(REPO_ROOT, 'src/experiments/nextjs-prompt-ab')
 
 type Attempt =
@@ -63,7 +63,7 @@ async function attemptTrial(args: {
       shard.fixture === 'empty' ? undefined : path.join(EXPERIMENT, 'fixtures', shard.fixture),
     gradersPath: path.join(
       REPO_ROOT,
-      'src/gate/graders',
+      'src/gate/agent-runs/graders',
       `${shard.fixture}-${shard.context === 'skills-approved' ? 'approved' : 'declined'}.ts`,
     ),
     verification: { testsPath: path.join(EXPERIMENT, 'hidden-tests') },

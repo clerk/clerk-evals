@@ -222,7 +222,7 @@ jobs:
           if [[ "$MODE" == 'run' ]]; then
             args+=(--versions "$RUNNER_TEMP/versions.json" --baselines-dir "$RUNNER_TEMP/baselines")
           fi
-          bun src/gate/cli.ts prepare "${args[@]}"
+          bun src/gate/agent-runs/cli.ts prepare "${args[@]}"
 
       - name: Post the commit status
         if: inputs.post-results
@@ -296,7 +296,7 @@ jobs:
       - name: Run trials
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun src/gate/cli.ts run-shard --plan "$RUNNER_TEMP/plan/plan.json" --shard "$SHARD" --out "$RUNNER_TEMP/out"
+        run: bun src/gate/agent-runs/cli.ts run-shard --plan "$RUNNER_TEMP/plan/plan.json" --shard "$SHARD" --out "$RUNNER_TEMP/out"
       - name: Upload results and redacted transcripts
         if: always()
         uses: actions/upload-artifact@v4
@@ -337,7 +337,7 @@ jobs:
           path: ${{ runner.temp }}/trials
       - name: Choose cells that need more trials
         id: extend
-        run: bun src/gate/cli.ts extend --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results"
+        run: bun src/gate/agent-runs/cli.ts extend --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results"
 
   extra-trials:
     needs: [prepare, review]
@@ -391,7 +391,7 @@ jobs:
           MAIN_SHA: ${{ needs.prepare.outputs.main_sha }}
         run: |
           set -euo pipefail
-          bun src/gate/cli.ts decide --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results" \
+          bun src/gate/agent-runs/cli.ts decide --plan "$RUNNER_TEMP/plan/plan.json" --results-dir "$RUNNER_TEMP/trials/results" \
             --out "$RUNNER_TEMP/decision" --head-sha "$HEAD_SHA" --main-sha "$MAIN_SHA"
           cat "$RUNNER_TEMP/decision/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Save base-branch results for reuse

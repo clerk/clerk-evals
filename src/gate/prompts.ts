@@ -1,11 +1,21 @@
 import { createHash } from 'node:crypto'
-import { stripSkillFrontmatter } from '@/src/eval-prompt'
+import {
+  ADD_AUTH_EVAL_CONTEXT,
+  SKILLS_APPROVED_EVAL_CONTEXT,
+  stripSkillFrontmatter,
+} from '@/src/eval-prompt'
 import {
   fixtureContext,
   NEXTJS_QUICKSTART_HINT,
   type Fixture,
 } from '@/src/experiments/nextjs-prompt-ab/experiment'
-import { CONTEXT_TEXT, type SkillsContext } from './config'
+
+/** The user's answer to the setup checklist's agent-skills item, as eval context text. */
+export type SkillsContext = 'skills-approved' | 'skills-declined'
+export const CONTEXT_TEXT: Record<SkillsContext, string> = {
+  'skills-approved': SKILLS_APPROVED_EVAL_CONTEXT,
+  'skills-declined': ADD_AUTH_EVAL_CONTEXT,
+}
 
 /** Which repository's prompts a gate run covers. */
 export type PromptRepo = 'skills' | 'docs'

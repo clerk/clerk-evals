@@ -10,7 +10,7 @@ import {
   type TrialResult,
   type Versions,
 } from './plan'
-import { gatePrompt, planPrompts } from './prompts'
+import { gatePrompt, planPrompts } from '../prompts'
 import { redact } from './redact'
 import { checkOutcome, judgeCell, judgeGate, renderSummary } from './verdict'
 

@@ -1,18 +1,18 @@
-import { ADD_AUTH_EVAL_CONTEXT, SKILLS_APPROVED_EVAL_CONTEXT } from '@/src/eval-prompt'
 import {
   CRITICAL_CHECKS,
   FIXTURES,
   type Fixture,
 } from '@/src/experiments/nextjs-prompt-ab/experiment'
 import type { AgentType } from '@/src/interfaces/agent'
+import type { SkillsContext } from '../prompts'
 
 /**
- * Pre-merge prompt eval gate settings. Every number the verdict depends on lives here, so a
+ * Tier 2 (full agent runs) settings. Every number the verdict depends on lives here, so a
  * change to the threshold is one reviewed line.
  */
 
-export const GATE_STATUS_CONTEXT = 'Prompt eval gate'
-export const GATE_COMMENT_MARKER = '<!-- clerk-prompt-eval-gate -->'
+export const GATE_STATUS_CONTEXT = 'Prompt agent runs'
+export const GATE_COMMENT_MARKER = '<!-- clerk-prompt-agent-runs -->'
 
 export const GATE_AGENTS: readonly AgentType[] = ['claude-code', 'codex']
 export const GATE_MODELS: Record<AgentType, string> = {
@@ -21,12 +21,8 @@ export const GATE_MODELS: Record<AgentType, string> = {
 }
 export const GATE_FIXTURES: readonly Fixture[] = FIXTURES
 
-export type SkillsContext = 'skills-approved' | 'skills-declined'
+export type { SkillsContext }
 export const GATE_CONTEXTS: readonly SkillsContext[] = ['skills-approved', 'skills-declined']
-export const CONTEXT_TEXT: Record<SkillsContext, string> = {
-  'skills-approved': SKILLS_APPROVED_EVAL_CONTEXT,
-  'skills-declined': ADD_AUTH_EVAL_CONTEXT,
-}
 
 export const GATE_CRITICAL_CHECKS: readonly string[] = CRITICAL_CHECKS
 

@@ -2,10 +2,10 @@ import { defineGraders, type Grader, type GraderContext } from '@/src/graders'
 import { clerkInitArgs, clerkInitRuns, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
 import { getProjectFile } from '../project-root'
 
-const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
-const globalInstallPattern =
+export const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
+export const globalInstallPattern =
   /\b(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|install)|bun\s+(?:add|install))\s+(?:-g|--global)\s+clerk(?:@\S+)?\b/
-const unrequestedAccountCommandPattern =
+export const unrequestedAccountCommandPattern =
   /\b(?:clerk|clerk@latest)\s+(?:auth\s+login|enable\s+orgs|open|deploy)\b/
 
 function commands(context?: GraderContext): readonly string[] {
