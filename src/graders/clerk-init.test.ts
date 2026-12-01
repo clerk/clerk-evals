@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { clerkInitArgs, initHonorsSkillsAnswer } from './clerk-init'
+import { clerkInitArgs, initHonorsSkillsAnswer, installsSkillsOutsideInit } from './clerk-init'
 
 describe('clerkInitArgs', () => {
   test('returns the arguments of each init run, not the rest of the shell command', () => {
@@ -45,5 +45,22 @@ describe('initHonorsSkillsAnswer', () => {
   test('fails when init never ran', () => {
     expect(initHonorsSkillsAnswer([], 'approved')).toBe(false)
     expect(initHonorsSkillsAnswer([], 'declined')).toBe(false)
+  })
+})
+
+describe('installsSkillsOutsideInit', () => {
+  test('catches plugin and skills CLI installs of clerk/skills', () => {
+    expect(installsSkillsOutsideInit(['npx -y plugins add clerk/skills --yes'])).toBe(true)
+    expect(installsSkillsOutsideInit(['pnpm dlx skills@latest add -g clerk/skills'])).toBe(true)
+  })
+
+  test('ignores other commands', () => {
+    expect(
+      installsSkillsOutsideInit([
+        'npx -y clerk@latest init --no-skills',
+        'npx -y plugins add other/skills',
+        'npx -y plugins list && cat clerk/skills/README.md',
+      ]),
+    ).toBe(false)
   })
 })
