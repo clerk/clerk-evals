@@ -300,7 +300,18 @@ jobs:
           STATE: ${{ steps.reuse.outputs.state || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'pending') || steps.plan.outputs.state || steps.pr.outputs.state }}
           DESCRIPTION: "${{ steps.reuse.outputs.description || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'Fork PR: a maintainer must run the decision tests after reading the prompt diff') || steps.plan.outputs.description || steps.pr.outputs.description }}"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FORK_WAIT: ${{ steps.pr.outputs.fork_wait == 'true' && !steps.reuse.outputs.state }}
         run: |
+          set -euo pipefail
+          if [[ "$FORK_WAIT" == 'true' ]]; then
+            # A maintainer's run for this commit may have finished first; keep its verdict.
+            current="$(gh api "repos/$REPO/commits/$SHA/status" \
+              --jq ".statuses[] | select(.context == \"$STATUS_CONTEXT\") | .state")"
+            if [[ -n "$current" && "$current" != 'pending' ]]; then
+              echo "Keeping the existing $current status for $SHA"
+              exit 0
+            fi
+          fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$STATE" -f context="$STATUS_CONTEXT" \
             -f description="$DESCRIPTION" -f target_url="$RUN_URL" --silent
       - name: Summarize
