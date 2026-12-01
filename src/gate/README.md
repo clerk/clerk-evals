@@ -43,7 +43,16 @@ The same scenarios and engine with real apps: hidden `next build` tests, the A/B
 
 ## How it runs
 
-Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` with `gate: decisions` on `pull_request_target` (opened, ready for review, synchronize, reopened). There's no label. It never runs PR code: it reads the prompt files as text from sparse checkouts. The agents do act on PR-authored prompt text with the gateway key in their environment, so use a dedicated, budget-capped key.
+Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` with `gate: decisions` on `pull_request_target` (opened, ready for review, synchronize, reopened). There's no label.
+
+**Fork PRs need a maintainer.** The agents follow the PR's prompt text while holding the gateway credential, so a hostile prompt could tell them to send it out. Fork PRs never start trials on their own: they get a pending "Fork PR: a maintainer must run the decision tests" status (or reuse a verdict for identical content). To run them, a maintainer reads the prompt diff, opens the caller repository's Actions tab, picks **Prompt gate → Run workflow**, and enters the PR number and the full head commit SHA they reviewed. If the PR has a newer commit, the run fails, so review the new commits and dispatch again.
+
+**Egress in the fake world.** The fakes are local, so the agents' shell commands need no network:
+
+- Codex runs its commands in its sandbox with network off.
+- Claude Code runs its commands in its bash sandbox with no allowed domains. Unsandboxed retries are disabled, and the only writable path outside the workspace is the fake world's call log. Its WebFetch and WebSearch tools are disabled.
+- Every proxy-aware client in the trial points at a dead local proxy; only the AI Gateway is exempt.
+- The agent processes themselves still talk to the AI Gateway, and they hold the credential. A prompt can't make them send it anywhere else through their tools, but the sandboxes are the agent CLIs' own, not a VM. That's why fork PRs need a maintainer and the key should be dedicated and spending-capped. It never runs PR code: it reads the prompt files as text from sparse checkouts. The agents do act on PR-authored prompt text with the gateway key in their environment, so use a dedicated, budget-capped key.
 
 `prompt-gate-smoke.yml` runs the decision tests for each agent's first case, one trial per side, against a clerk/skills PR, on PRs that change the gate. Agent-run smoke tests only run from a manual dispatch.
 

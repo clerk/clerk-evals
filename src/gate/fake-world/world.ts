@@ -22,13 +22,26 @@ export const FAKE_COMMANDS = [
 /** Real binaries that could reach Clerk or install a real CLI if a fake were bypassed. */
 const DANGEROUS = ['clerk', 'plugins', 'skills']
 
+/** Nothing listens on the discard port, so proxied requests fail fast. */
+const DEAD_PROXY = 'http://127.0.0.1:9'
+/** The agents' model traffic goes to the AI Gateway; nothing else should leave the machine. */
+const GATEWAY_HOSTS = 'ai-gateway.vercel.sh,localhost,127.0.0.1'
+
 export type World = {
   root: string
   bin: string
   log: string
   /** PATH for the agent: fakes first, then the host PATH without any directory holding a real Clerk tool. */
   path: string
-  /** npm offline with an empty cache, so a bypassed fake still can't download the real CLI. */
+  /**
+   * Claude Code's bash sandbox: no network from its shell commands, and writes only in the
+   * workspace, the temp directory, and this world's call log.
+   */
+  claudeSettings: Record<string, unknown>
+  /**
+   * npm offline with an empty cache, so a bypassed fake still can't download the real CLI, and
+   * every proxy-aware client sent to a dead local port except for the AI Gateway.
+   */
   env: Record<string, string>
 }
 
@@ -82,11 +95,31 @@ export async function createWorld(input: {
     root,
     bin,
     log,
+    claudeSettings: {
+      sandbox: {
+        enabled: true,
+        autoAllowBashIfSandboxed: true,
+        // Without this, a sandboxed command that fails can rerun outside the sandbox.
+        allowUnsandboxedCommands: false,
+        network: { allowedDomains: [] },
+        filesystem: { allowWrite: [logDir] },
+      },
+    },
     path: [bin, ...safeHostPath()].join(path.delimiter),
     env: {
       npm_config_offline: 'true',
       npm_config_cache: npmCache,
       npm_config_update_notifier: 'false',
+      // A speed bump, not a sandbox: a command that ignores proxy variables still gets out.
+      HTTPS_PROXY: DEAD_PROXY,
+      HTTP_PROXY: DEAD_PROXY,
+      ALL_PROXY: DEAD_PROXY,
+      https_proxy: DEAD_PROXY,
+      http_proxy: DEAD_PROXY,
+      all_proxy: DEAD_PROXY,
+      NO_PROXY: GATEWAY_HOSTS,
+      no_proxy: GATEWAY_HOSTS,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     },
   }
 }

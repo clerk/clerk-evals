@@ -7,6 +7,11 @@
 # wait as pending until they're ready for review. A verdict is reused for any later commit with
 # the same prompts, scenarios, harness, and tool versions.
 #
+# Fork PRs never run automatically: the agents follow the PR's prompt text while holding the
+# gateway credential, so a hostile prompt could try to send it out. They wait as pending until a
+# maintainer reads the prompt diff and dispatches the caller's workflow with the PR number and
+# the head commit they reviewed (`maintainer-run`).
+#
 # Nightly mode (`scope: nightly`, from prompt-gate-nightly.yml): tests the target repository's
 # main prompts alone and compares them with the previous night, so agent or CLI upgrades that no
 # PR caused still get caught. The job fails on a regression.
@@ -49,6 +54,16 @@ on:
         required: false
         default: ''
         type: string
+      maintainer-run:
+        description: A maintainer reviewed the PR's prompt diff and runs the check, which fork PRs require
+        required: false
+        default: false
+        type: boolean
+      reviewed-head-sha:
+        description: For a maintainer run, the PR head commit the maintainer reviewed; a newer commit fails the run
+        required: false
+        default: ''
+        type: string
       post-results:
         description: Post the commit status and PR comment
         required: false
@@ -73,7 +88,7 @@ jobs:
       actions: read
       statuses: write
     outputs:
-      run: ${{ steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' }}
+      run: ${{ steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' && steps.pr.outputs.fork_wait != 'true' }}
       matrix: ${{ steps.plan.outputs.matrix }}
       verdict_key: ${{ steps.plan.outputs.verdict_key }}
       repo: ${{ steps.pr.outputs.repo }}
@@ -92,6 +107,8 @@ jobs:
           INPUT_PR: ${{ inputs.pr-number }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           SCOPE: ${{ inputs.scope }}
+          MAINTAINER_RUN: ${{ inputs.maintainer-run }}
+          REVIEWED_SHA: ${{ inputs.reviewed-head-sha }}
           PREFIX: ${{ inputs.prompt-repo == 'skills' && 'skills/clerk-setup/' || 'clerk-docs/prompts/' }}
         run: |
           set -euo pipefail
@@ -116,6 +133,11 @@ jobs:
           head="$(jq -r .head.sha <<< "$pr")"
           base="$(jq -r .base.ref <<< "$pr")"
           draft="$(jq -r .draft <<< "$pr")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<< "$pr")"
+          if [[ "$MAINTAINER_RUN" == 'true' && "$REVIEWED_SHA" != "$head" ]]; then
+            echo "The PR head is $head, not the reviewed commit ${REVIEWED_SHA:-(none)}. Review the new commits, then dispatch again." >&2
+            exit 1
+          fi
           main="$(gh api "repos/$repo/commits/$base" --jq .sha)"
           gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
           # Most PRs touch no prompt; answer them without checking anything out.
@@ -123,7 +145,11 @@ jobs:
           if [[ "$covered" == '0' ]]; then
             echo 'state=success' >> "$GITHUB_OUTPUT"
             echo 'description=No setup prompt changed' >> "$GITHUB_OUTPUT"
-          elif [[ "$draft" == 'true' && "$SCOPE" != 'smoke' ]]; then
+          elif [[ "$head_repo" != "$repo" && "$MAINTAINER_RUN" != 'true' ]]; then
+            # Fork PRs never start trials on their own. They still plan, so a verdict for the same
+            # content is reused; otherwise they wait for a maintainer to dispatch the run.
+            echo 'fork_wait=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$draft" == 'true' && "$SCOPE" != 'smoke' && "$MAINTAINER_RUN" != 'true' ]]; then
             # Drafts can't merge anyway. The check runs when the PR is marked ready for review.
             covered=0
             echo 'state=pending' >> "$GITHUB_OUTPUT"
@@ -136,7 +162,7 @@ jobs:
             echo "head_sha=$head"
             echo "main_sha=$main"
           } >> "$GITHUB_OUTPUT"
-          echo "PR $repo#$number head $head vs $base $main; draft $draft; covered files $covered"
+          echo "PR $repo#$number from $head_repo, head $head vs $base $main; draft $draft; covered files $covered"
 
       - name: Check out the PR's prompts
         if: steps.pr.outputs.covered != '0' && inputs.scope != 'nightly'
@@ -257,20 +283,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ steps.pr.outputs.repo }}
           SHA: ${{ steps.pr.outputs.head_sha }}
-          STATE: ${{ steps.reuse.outputs.state || steps.plan.outputs.state || steps.pr.outputs.state }}
-          DESCRIPTION: ${{ steps.reuse.outputs.description || steps.plan.outputs.description || steps.pr.outputs.description }}
+          STATE: ${{ steps.reuse.outputs.state || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'pending') || steps.plan.outputs.state || steps.pr.outputs.state }}
+          DESCRIPTION: "${{ steps.reuse.outputs.description || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'Fork PR: a maintainer must run the decision tests after reading the prompt diff') || steps.plan.outputs.description || steps.pr.outputs.description }}"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$REPO/statuses/$SHA" -f state="$STATE" -f context="$STATUS_CONTEXT" \
             -f description="$DESCRIPTION" -f target_url="$RUN_URL" --silent
       - name: Summarize
         env:
-          DECISION: ${{ steps.reuse.outputs.reused == 'true' && 'reused' || steps.plan.outputs.decision || 'skip' }}
+          DECISION: ${{ steps.reuse.outputs.reused == 'true' && 'reused' || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'fork PR waits for a maintainer') || steps.plan.outputs.decision || 'skip' }}
           DESCRIPTION: ${{ steps.reuse.outputs.description || steps.plan.outputs.description || steps.pr.outputs.description }}
         run: |
           printf '## %s\n\n- Decision: %s\n- %s\n' "$STATUS_CONTEXT" "$DECISION" "$DESCRIPTION" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the plan
-        if: steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true'
+        if: steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' && steps.pr.outputs.fork_wait != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: prompt-gate-plan
@@ -315,6 +341,12 @@ jobs:
           set -euo pipefail
           test -n "$VERCEL_AI_GATEWAY_API_KEY" || { echo 'VERCEL_AI_GATEWAY_API_KEY is not set for this repository' >&2; exit 1; }
           bun install --frozen-lockfile
+          if [[ "$AGENT" == 'claude-code' ]]; then
+            # Claude Code's bash sandbox, which the fake world turns on, needs bubblewrap and socat,
+            # and Ubuntu restricts the unprivileged user namespaces bubblewrap uses.
+            sudo apt-get install -y -qq bubblewrap socat > /dev/null
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          fi
           if [[ "$AGENT" == 'codex' ]]; then
             npm install --global "@openai/codex@$CODEX_VERSION"
           else
