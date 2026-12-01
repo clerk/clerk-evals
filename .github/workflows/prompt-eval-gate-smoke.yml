@@ -1,6 +1,6 @@
 # Smoke test for the prompt eval gate: one cell (Claude Code, Next.js 16, skills approved) with
 # one trial per side, against a clerk/skills PR. It posts nothing to that PR. Each run creates
-# about two accountless Clerk apps.
+# about two accountless Clerk apps, so it runs only when dispatched by hand.
 name: Prompt eval gate smoke test
 
 on:
@@ -10,20 +10,13 @@ on:
         description: clerk/skills PR whose clerk-setup prompt differs from main
         required: true
         type: string
-  pull_request:
-    paths:
-      - src/gate/**
-      - .github/workflows/prompt-eval-gate.yml
-      - .github/workflows/prompt-eval-gate-smoke.yml
 
 concurrency:
-  group: prompt-eval-gate-smoke-${{ github.ref }}
+  group: prompt-eval-gate-smoke
   cancel-in-progress: true
 
 jobs:
   smoke:
-    # Fork PRs have no secrets.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/prompt-eval-gate.yml
     permissions:
       contents: read
@@ -33,9 +26,8 @@ jobs:
     with:
       prompt-repo: skills
       target-repo: clerk/skills
-      # clerk/skills#134 rewords the --no-skills guidance, so its prompt differs from main.
-      pr-number: ${{ inputs.pr-number || '134' }}
-      harness-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      pr-number: ${{ inputs.pr-number }}
+      harness-ref: ${{ github.sha }}
       scope: smoke
       force-run: true
       post-results: false
