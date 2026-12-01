@@ -39,7 +39,7 @@ Grading (`fake-world/grade.ts`) reads the logged calls. Only `init` runs the rea
 
 ## Tier 2: agent runs (not per PR)
 
-The same scenarios and engine with real apps: hidden `next build` tests, the A/B graders, and a drop of 2 in 10 counts as a regression. It runs from `prompt-gate-nightly.yml` against clerk/skills `main` (nightly, on `clerk_cli_released` dispatches, and by hand), never per PR, and never as a required check. Each trial creates an accountless Clerk app, so it only runs when the `PROMPT_AGENT_RUNS` repository variable in clerk/clerk-evals is `enabled`. Turn that on only after clerk/cli#654 ships `CLERK_ACCOUNTLESS_SOURCE` and clerk/clerk-evals#83 sets it to `cli-eval`, so Platform can find and clean up eval apps.
+The same scenarios and engine with real apps: hidden `next build` tests, the A/B graders, and a drop of 2 in 10 counts as a regression. It runs from `prompt-gate-nightly.yml` against clerk/skills `main` (nightly, on `clerk_cli_released` dispatches, and by hand), never per PR, and never as a required check. Each trial creates an accountless Clerk app, so it only runs when the `PROMPT_AGENT_RUNS` repository variable in clerk/clerk-evals is `enabled`. Turn that on only after clerk/cli#654 ships `CLERK_ACCOUNTLESS_SOURCE` and clerk/clerk-evals#83 sets it to `clerk-eval`, so Platform can find and clean up eval apps.
 
 ## How it runs
 
