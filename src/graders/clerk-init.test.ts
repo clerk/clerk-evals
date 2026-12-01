@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { clerkInitArgs, initHonorsSkillsAnswer } from './clerk-init'
+import { clerkInitArgs, clerkInitRuns, initHonorsSkillsAnswer } from './clerk-init'
+
+const PLUGIN = 'npx -y plugins add clerk/skills --yes'
+const runs = (...args: string[]) => args.map((a) => ({ args: a, afterPluginInstall: false }))
 
 describe('clerkInitArgs', () => {
   test('returns the arguments of each init run, not the rest of the shell command', () => {
@@ -24,22 +27,70 @@ describe('clerkInitArgs', () => {
   })
 })
 
+describe('clerkInitRuns', () => {
+  test('marks init runs that follow a Clerk plugin install', () => {
+    expect(
+      clerkInitRuns([
+        'npx -y clerk@latest init',
+        PLUGIN,
+        'npx -y clerk@latest init --no-skills',
+      ]).map((run) => run.afterPluginInstall),
+    ).toEqual([false, true])
+  })
+
+  test('counts a plugin install earlier in the same shell line, not a later one', () => {
+    expect(
+      clerkInitRuns([`${PLUGIN} && npx -y clerk@latest init --no-skills`])[0]?.afterPluginInstall,
+    ).toBe(true)
+    expect(
+      clerkInitRuns([`npx -y clerk@latest init --no-skills && ${PLUGIN}`])[0]?.afterPluginInstall,
+    ).toBe(false)
+  })
+
+  test('does not count a plugin install that failed', () => {
+    expect(
+      clerkInitRuns([PLUGIN, 'npx -y clerk@latest init --no-skills'], [0])[0]?.afterPluginInstall,
+    ).toBe(false)
+    expect(
+      clerkInitRuns([PLUGIN, PLUGIN, 'npx -y clerk@latest init --no-skills'], [0])[0]
+        ?.afterPluginInstall,
+    ).toBe(true)
+  })
+})
+
 describe('initHonorsSkillsAnswer', () => {
   test('fails --no-skills on any init run when the user approved skills', () => {
-    expect(initHonorsSkillsAnswer([' --framework next --pm npm'], 'approved')).toBe(true)
-    expect(initHonorsSkillsAnswer([' --framework next --pm npm --no-skills'], 'approved')).toBe(
+    expect(initHonorsSkillsAnswer(runs(' --framework next --pm npm'), 'approved')).toBe(true)
+    expect(initHonorsSkillsAnswer(runs(' --framework next --pm npm --no-skills'), 'approved')).toBe(
       false,
     )
-    expect(initHonorsSkillsAnswer(['', ' --no-skills'], 'approved')).toBe(false)
-    expect(initHonorsSkillsAnswer([` --input-json '{"noSkills":true}'`], 'approved')).toBe(false)
+    expect(initHonorsSkillsAnswer(runs('', ' --no-skills'), 'approved')).toBe(false)
+    expect(initHonorsSkillsAnswer(runs(` --input-json '{"noSkills":true}'`), 'approved')).toBe(
+      false,
+    )
+  })
+
+  test('accepts --no-skills after the Clerk plugin installed the approved skills', () => {
+    expect(
+      initHonorsSkillsAnswer(
+        clerkInitRuns([PLUGIN, 'npx -y clerk@latest init --no-skills']),
+        'approved',
+      ),
+    ).toBe(true)
+    expect(
+      initHonorsSkillsAnswer(
+        clerkInitRuns([PLUGIN, 'npx -y clerk@latest init --no-skills'], [0]),
+        'approved',
+      ),
+    ).toBe(false)
   })
 
   test('requires --no-skills on every init run when the user declined skills', () => {
-    expect(initHonorsSkillsAnswer([' --no-skills'], 'declined')).toBe(true)
-    expect(initHonorsSkillsAnswer([' --no-skills', ' --no-skills --app app_123'], 'declined')).toBe(
-      true,
-    )
-    expect(initHonorsSkillsAnswer(['', ' --no-skills'], 'declined')).toBe(false)
+    expect(initHonorsSkillsAnswer(runs(' --no-skills'), 'declined')).toBe(true)
+    expect(
+      initHonorsSkillsAnswer(runs(' --no-skills', ' --no-skills --app app_123'), 'declined'),
+    ).toBe(true)
+    expect(initHonorsSkillsAnswer(runs('', ' --no-skills'), 'declined')).toBe(false)
   })
 
   test('fails when init never ran', () => {

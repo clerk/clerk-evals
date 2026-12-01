@@ -65,6 +65,7 @@ export const EVAL_SKILL_MAPPING: Record<string, string[]> = {
     'clerk-android',
     'clerk-swift',
   ],
+  'evals/skills-approved-setup': ['clerk-setup', 'clerk-nextjs-patterns'],
 }
 
 /**

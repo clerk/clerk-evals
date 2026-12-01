@@ -4,7 +4,9 @@ import path from 'node:path'
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   ADD_AUTH_EVAL_CONTEXT,
+  SKILLS_APPROVED_EVAL_CONTEXT,
   buildAddAuthPrompt,
+  isAddAuthEval,
   loadCanonicalSetupPrompt,
   loadEvaluationPrompt,
   resolveClerkSkillsSha,
@@ -86,6 +88,13 @@ describe('canonical add-auth prompt', () => {
     const prompt = buildAddAuthPrompt('# Set up Clerk\n')
     expect(prompt.startsWith(ADD_AUTH_EVAL_CONTEXT)).toBe(true)
     expect(prompt.endsWith('# Set up Clerk\n')).toBe(true)
+  })
+
+  test('sends the skills-approved eval the canonical prompt with its own context', async () => {
+    const prompt = buildAddAuthPrompt('# Set up Clerk\n', SKILLS_APPROVED_EVAL_CONTEXT)
+    expect(prompt.startsWith(SKILLS_APPROVED_EVAL_CONTEXT)).toBe(true)
+    expect(isAddAuthEval('/repo/src/evals/skills-approved-setup')).toBe(true)
+    expect(isAddAuthEval('/repo/src/evals/quickstarts/nextjs')).toBe(false)
   })
 
   test('keeps ordinary eval prompts local', async () => {

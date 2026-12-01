@@ -96,6 +96,8 @@ export type AgentExecResult = {
   output: string
   /** Commands observed in the agent's structured tool events, never inferred from prose. */
   executedCommands?: string[]
+  /** Indexes into `executedCommands` of commands that returned an error or exited nonzero. */
+  failedCommandIndexes?: number[]
   /** Clerk init emitted a known development-key provisioning warning. */
   provisioningWarning?: boolean
   /** The agent CLI exceeded its execution deadline. */

@@ -145,4 +145,17 @@ export const EVALUATIONS: Evaluation[] = [
       workspacePath: 'fixtures/ios',
     },
   },
+
+  // Add Auth with the whole checklist approved, so the agent must install Clerk's skills. It sits
+  // outside evals/add-auth so the baseline-vs-Skills automation keeps its four variants.
+  {
+    framework: 'Next.js',
+    category: 'Add Auth',
+    path: 'evals/skills-approved-setup',
+    variant: 'nextjs',
+    publishToLlmLeaderboard: false,
+    agent: {
+      workspacePath: 'fixtures/nextjs',
+    },
+  },
 ]

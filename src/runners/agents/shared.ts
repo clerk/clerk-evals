@@ -290,6 +290,16 @@ export async function runHiddenVerification(
   }
 }
 
+/** Spreads a parser's command results into an `AgentExecResult`, omitting an empty failure list. */
+export function executedCommandResults(results: {
+  commands: string[]
+  failedCommandIndexes: number[]
+}): Pick<AgentExecResult, 'executedCommands' | 'failedCommandIndexes'> {
+  return results.failedCommandIndexes.length
+    ? { executedCommands: results.commands, failedCommandIndexes: results.failedCommandIndexes }
+    : { executedCommands: results.commands }
+}
+
 export async function gradeAgentWorkspace(args: {
   workDir: string
   finalResponse: string
@@ -298,6 +308,7 @@ export async function gradeAgentWorkspace(args: {
   verification?: ResolvedAgentVerificationConfig
   envPath: string
   executedCommands?: readonly string[]
+  failedCommandIndexes?: readonly number[]
 }): Promise<AgentWorkspaceGradingResult> {
   const gradingArtifact = await buildAgentGradingArtifact(args.workDir, args.finalResponse)
   const graderModule = args.gradersPath
@@ -306,6 +317,7 @@ export async function gradeAgentWorkspace(args: {
 
   const graderResults = await runGraders(graderModule.graders, gradingArtifact, {
     executedCommands: args.executedCommands,
+    failedCommandIndexes: args.failedCommandIndexes,
   })
   const hiddenVerification = args.verification
     ? await runHiddenVerification(args.workDir, args.verification, args.envPath)
@@ -342,8 +354,14 @@ export function buildAgentTranscript(args: {
 }): string {
   const scorePercent = args.score === undefined ? 'Not graded' : `${(args.score * 100).toFixed(1)}%`
   const commands = args.result.executedCommands ?? []
+  const failed = new Set(args.result.failedCommandIndexes ?? [])
   const commandSummary = commands.length
-    ? commands.map((command, index) => `${index + 1}. ${JSON.stringify(command)}`).join('\n')
+    ? commands
+        .map(
+          (command, index) =>
+            `${index + 1}. ${JSON.stringify(command)}${failed.has(index) ? ' (failed)' : ''}`,
+        )
+        .join('\n')
     : 'None observed'
   const errorSummary = args.result.error ? `\n- **Error**: ${args.result.error}` : ''
   const hiddenSummary = args.hiddenVerification

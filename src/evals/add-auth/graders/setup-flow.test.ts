@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ranClerkInit, skipsDeclinedSkills } from './init-command'
+import { installsApprovedSkills, ranClerkInit, skipsDeclinedSkills } from './init-command'
 
 describe('add-auth init grader', () => {
   test('agent runs do not accept a command only mentioned in prose or source files', async () => {
@@ -53,5 +53,40 @@ describe('add-auth declined-skills grader', () => {
     expect(await skipsDeclinedSkills('Run `npx -y clerk@latest init` from the project root')).toBe(
       false,
     )
+  })
+})
+
+// SKILLS_APPROVED_EVAL_CONTEXT tells the agent the user approved Clerk's agent skills.
+describe('approved-skills grader', () => {
+  const plugin = 'npx -y plugins add clerk/skills --yes'
+
+  test('passes init without --no-skills, or with it after a successful plugin install', async () => {
+    expect(
+      await installsApprovedSkills('Done', { executedCommands: ['npx -y clerk@latest init'] }),
+    ).toBe(true)
+    expect(
+      await installsApprovedSkills('Done', {
+        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(true)
+  })
+
+  test('fails --no-skills without the plugin, or after a failed plugin install', async () => {
+    expect(
+      await installsApprovedSkills('Done', {
+        executedCommands: ['npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(false)
+    expect(
+      await installsApprovedSkills('Done', {
+        executedCommands: [plugin, 'npx -y clerk@latest init --no-skills'],
+        failedCommandIndexes: [0],
+      }),
+    ).toBe(false)
+    expect(
+      await installsApprovedSkills('Done', {
+        executedCommands: ['npx -y clerk@latest init', 'npx -y clerk@latest init --no-skills'],
+      }),
+    ).toBe(false)
   })
 })
