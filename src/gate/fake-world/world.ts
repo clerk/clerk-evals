@@ -34,10 +34,12 @@ export type World = {
   /** PATH for the agent: fakes first, then the host PATH without any directory holding a real Clerk tool. */
   path: string
   /**
-   * Claude Code's bash sandbox: no network from its shell commands, and writes only in the
-   * workspace, the temp directory, and this world's call log.
+   * Claude Code's bash sandbox (no network from its shell commands; writes only in the
+   * workspace, the temp directory, and this world's call log), when CLERK_GATE_CLAUDE_SANDBOX=1.
+   * Off by default: on GitHub-hosted Linux runners its seccomp helper can't start, so every
+   * command fails. It works on macOS.
    */
-  claudeSettings: Record<string, unknown>
+  claudeSettings?: Record<string, unknown>
   /**
    * npm offline with an empty cache, so a bypassed fake still can't download the real CLI, and
    * every proxy-aware client sent to a dead local port except for the AI Gateway.
@@ -95,16 +97,19 @@ export async function createWorld(input: {
     root,
     bin,
     log,
-    claudeSettings: {
-      sandbox: {
-        enabled: true,
-        autoAllowBashIfSandboxed: true,
-        // Without this, a sandboxed command that fails can rerun outside the sandbox.
-        allowUnsandboxedCommands: false,
-        network: { allowedDomains: [] },
-        filesystem: { allowWrite: [logDir] },
-      },
-    },
+    claudeSettings:
+      process.env.CLERK_GATE_CLAUDE_SANDBOX !== '1'
+        ? undefined
+        : {
+            sandbox: {
+              enabled: true,
+              autoAllowBashIfSandboxed: true,
+              // Without this, a sandboxed command that fails can rerun outside the sandbox.
+              allowUnsandboxedCommands: false,
+              network: { allowedDomains: [] },
+              filesystem: { allowWrite: [logDir] },
+            },
+          },
     path: [bin, ...safeHostPath()].join(path.delimiter),
     env: {
       npm_config_offline: 'true',

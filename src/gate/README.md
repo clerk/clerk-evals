@@ -50,9 +50,9 @@ Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` 
 **Egress in the fake world.** The fakes are local, so the agents' shell commands need no network:
 
 - Codex runs its commands in its sandbox with network off.
-- Claude Code runs its commands in its bash sandbox with no allowed domains. Unsandboxed retries are disabled, and the only writable path outside the workspace is the fake world's call log. Its WebFetch and WebSearch tools are disabled.
+- Claude Code's WebFetch and WebSearch tools are disabled.
 - Every proxy-aware client in the trial points at a dead local proxy; only the AI Gateway is exempt.
-- The agent processes themselves still talk to the AI Gateway, and they hold the credential. A prompt can't make them send it anywhere else through their tools, but the sandboxes are the agent CLIs' own, not a VM. That's why fork PRs need a maintainer and the key should be dedicated and spending-capped. It never runs PR code: it reads the prompt files as text from sparse checkouts. The agents do act on PR-authored prompt text with the gateway key in their environment, so use a dedicated, budget-capped key.
+- **Known limitation:** Claude Code's shell commands can still reach the network if a command ignores the proxy variables (for example, `curl --noproxy '*'`). Claude Code's own bash sandbox closes that gap (`CLERK_GATE_CLAUDE_SANDBOX=1`, tested on macOS), but on GitHub-hosted Linux runners its seccomp helper can't start and every command fails, so it's off. The agent processes hold the gateway credential while they follow the prompt. That's why fork PRs need a maintainer, and why the key should be dedicated and spending-capped. It never runs PR code: it reads the prompt files as text from sparse checkouts. The agents do act on PR-authored prompt text with the gateway key in their environment, so use a dedicated, budget-capped key.
 
 `prompt-gate-smoke.yml` runs the decision tests for each agent's first case, one trial per side, against a clerk/skills PR, on PRs that change the gate. Agent-run smoke tests only run from a manual dispatch.
 

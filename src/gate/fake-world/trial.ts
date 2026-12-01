@@ -68,9 +68,9 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
       workspacePath: input.fixture === 'empty' ? undefined : path.join(FIXTURES, input.fixture),
       gradersPath: path.join(import.meta.dir, 'no-graders.ts'),
       timeout: TRIAL_TIMEOUT_MS,
-      // The fakes are local, so the agent's shell needs no network. Codex's sandbox and Claude
-      // Code's bash sandbox both deny it; Claude Code also loses its web tools. Model traffic
-      // goes from the agent process itself to the AI Gateway.
+      // The fakes are local, so the agent's shell needs no network. Codex's sandbox denies it.
+      // Claude Code loses its web tools and gets dead proxy variables (its own bash sandbox is
+      // opt-in; see world.ts). Model traffic goes from the agent process to the AI Gateway.
       allowNetwork: false,
       disallowedTools: ['WebFetch', 'WebSearch'],
       claudeSettings: world.claudeSettings,

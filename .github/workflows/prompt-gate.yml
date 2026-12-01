@@ -341,12 +341,6 @@ jobs:
           set -euo pipefail
           test -n "$VERCEL_AI_GATEWAY_API_KEY" || { echo 'VERCEL_AI_GATEWAY_API_KEY is not set for this repository' >&2; exit 1; }
           bun install --frozen-lockfile
-          if [[ "$AGENT" == 'claude-code' ]]; then
-            # Claude Code's bash sandbox, which the fake world turns on, needs bubblewrap and socat,
-            # and Ubuntu restricts the unprivileged user namespaces bubblewrap uses.
-            sudo apt-get install -y -qq bubblewrap socat > /dev/null
-            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          fi
           if [[ "$AGENT" == 'codex' ]]; then
             npm install --global "@openai/codex@$CODEX_VERSION"
           else
