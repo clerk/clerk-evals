@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp } from 'node:fs/promises'
 import path from 'node:path'
 import { CRITICAL_CHECKS } from '@/src/experiments/nextjs-prompt-ab/experiment'
 import type { RunnerResult } from '@/src/interfaces'
