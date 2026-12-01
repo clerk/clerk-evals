@@ -1,4 +1,4 @@
-import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentType } from '@/src/interfaces/agent'
 
@@ -102,6 +102,13 @@ export async function writeClerkPlugin(dir: string, mcpUrl: string, setupSkill: 
   }
 }
 
+/** Sets the times of `target` and everything under it, so the files look written back then. */
+async function backdate(target: string, time: Date): Promise<void> {
+  const entries = await readdir(target, { withFileTypes: true }).catch(() => undefined)
+  for (const entry of entries ?? []) await backdate(path.join(target, entry.name), time)
+  await utimes(target, time, time).catch(() => {})
+}
+
 async function write(file: string, content: string) {
   await mkdir(path.dirname(file), { recursive: true })
   await writeFile(file, content)
@@ -118,10 +125,22 @@ export async function prepareAgentHome(input: {
   mcpUrl: string
   pluginDir: string
 }): Promise<void> {
+  if (input.start === 'none') return
+  // A minute ago, so `clerk init` sees the plugin, and the settings that enable it, as older
+  // than the session. It reads file times against a session start rounded a second early.
+  const time = new Date(Date.now() - 60_000)
+  await seedHome(input, time.toISOString())
+  for (const target of ['.claude', '.claude.json', '.codex']) {
+    await backdate(path.join(input.home, target), time)
+  }
+  await backdate(input.pluginDir, time)
+}
+
+async function seedHome(
+  input: Parameters<typeof prepareAgentHome>[0],
+  installedAt: string,
+): Promise<void> {
   const { agent, start, home, mcpUrl, pluginDir } = input
-  if (start === 'none') return
-  // A minute ago, so `clerk init` sees the plugin as installed before the session started.
-  const installedAt = new Date(Date.now() - 60_000).toISOString()
   if (agent === 'claude-code') {
     const claude = path.join(home, '.claude')
     if (start === 'mcp-only') {

@@ -231,8 +231,11 @@ describe.skipIf(!hasCli)('start states', () => {
     )
     const [install] = registry.plugins[CLAUDE_PLUGIN_ID]
     expect(install.scope).toBe('user')
-    // `clerk init` counts a plugin only if it was installed before the session started.
+    // `clerk init` counts a plugin only if it, and the settings that enable it, predate the session.
     expect(Date.parse(install.installedAt)).toBeLessThan(Date.now() - 30_000)
+    for (const file of ['settings.json', 'plugins/installed_plugins.json']) {
+      expect(statSync(path.join(claude, file)).mtimeMs).toBeLessThan(Date.now() - 30_000)
+    }
     for (const skill of ['clerk-setup', 'clerk-cli', 'clerk-nextjs-patterns']) {
       expect(existsSync(path.join(install.installPath, 'skills', skill, 'SKILL.md'))).toBe(true)
     }
