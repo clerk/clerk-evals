@@ -64,6 +64,11 @@ on:
         required: false
         default: ''
         type: string
+      cli-version:
+        description: Clerk CLI version to test, such as a just-released one (defaults to `clerk@latest`)
+        required: false
+        default: ''
+        type: string
       post-results:
         description: Post the commit status and PR comment
         required: false
@@ -212,9 +217,16 @@ jobs:
         if: steps.pr.outputs.covered != '0'
         env:
           HARNESS_SHA: ${{ steps.harness.outputs.sha }}
+          CLI_VERSION: ${{ inputs.cli-version }}
         run: |
           set -euo pipefail
-          cli="$(npm view clerk@latest version --prefer-online)"
+          if [[ -n "$CLI_VERSION" ]]; then
+            [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid cli-version: $CLI_VERSION" >&2; exit 1; }
+            # Fails if the registry doesn't have that version yet.
+            cli="$(npm view "clerk@$CLI_VERSION" version --prefer-online)"
+          else
+            cli="$(npm view clerk@latest version --prefer-online)"
+          fi
           claude="$(npm view @anthropic-ai/claude-code version)"
           codex="$(npm view @openai/codex version)"
           jq -n --arg cli "$cli" --arg claude "$claude" --arg codex "$codex" --arg harness "$HARNESS_SHA" \
