@@ -5,6 +5,9 @@ import { MODES } from './modes'
 import {
   baselineKey,
   cellsToExtend,
+  initialTrials,
+  nightlyKey,
+  verdictKey,
   extensionShards,
   planCells,
   shardsFor,
@@ -12,7 +15,7 @@ import {
   type TrialResult,
   type Versions,
 } from './plan'
-import { planPrompts, type PromptVariant } from './prompts'
+import { nightlyVariants, planPrompts, type PromptVariant } from './prompts'
 import { parseScenarioFile, renderPrompt, suitePromptPath, trialPrompt } from './scenarios'
 import { checkOutcome, fisherLess, judgeCell, judgeGate, renderSummary } from './verdict'
 
@@ -240,6 +243,47 @@ describe('plan', () => {
       ),
     ).toEqual([])
     expect(cellsToExtend(decisions, [cell], results, 'smoke')).toEqual([])
+  })
+})
+
+describe('reuse keys and nightly runs', () => {
+  const key = (overrides: Partial<Parameters<typeof verdictKey>[0]> = {}) =>
+    verdictKey({
+      mode: decisions,
+      variants: [variant],
+      scenarioFile: '{}',
+      lint: [],
+      versions,
+      ...overrides,
+    })
+
+  test('a verdict key changes with prompt text, scenarios, lint, or versions, and nothing else', () => {
+    expect(key()).toBe(key())
+    expect(key({ variants: [{ ...variant, pr: { sha256: 'x' } }] })).not.toBe(key())
+    expect(key({ variants: [{ ...variant, main: { sha256: 'x' } }] })).not.toBe(key())
+    expect(key({ scenarioFile: '{"a":1}' })).not.toBe(key())
+    expect(key({ lint: ['new problem'] })).not.toBe(key())
+    expect(key({ versions: { ...versions, cliVersion: '4.5.0' } })).not.toBe(key())
+    expect(key({ mode: agentRuns })).not.toBe(key())
+  })
+
+  test('nightly runs use the maximum trials, never extend, and key on the case alone', () => {
+    expect(initialTrials(decisions, 'nightly')).toBe(12)
+    const failingResults = [trial('pr', 1, failing), trial('main', 1)]
+    expect(cellsToExtend(decisions, [cell], failingResults, 'nightly')).toEqual([])
+    expect(nightlyKey(decisions, cell, SKILL)).toBe(
+      nightlyKey(decisions, { ...cell, variant: 'v9' }, SKILL),
+    )
+    expect(nightlyKey(decisions, cell, SKILL)).not.toBe(
+      nightlyKey(decisions, { ...cell, agent: 'codex' }, SKILL),
+    )
+  })
+
+  test('nightly variants test the base prompt as it is', () => {
+    const variants = nightlyVariants({ repo: 'skills', scenarios, read: () => skill('Body') })
+    expect(variants.map((v) => [v.path, v.pr.content, v.pr.sha256 === v.main.sha256])).toEqual([
+      [SKILL, 'Body\n\nHINT', true],
+    ])
   })
 })
 

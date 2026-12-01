@@ -1,0 +1,84 @@
+# Scheduled prompt gate runs against clerk/skills main, whose clerk-setup skill is the shared
+# setup prompt Docs ships. They catch drift that no PR caused, such as agent or CLI upgrades,
+# by comparing each run with the previous one. See src/gate/README.md.
+#
+# - Decision tests (tier 1) run nightly. They use a fake world and create no Clerk apps.
+# - Agent runs (tier 2) create real accountless Clerk apps. They run nightly, on stable Clerk CLI
+#   releases, and by hand, but only when the PROMPT_AGENT_RUNS repository variable is `enabled`.
+#   Leave it off until eval apps are tagged for cleanup (clerk/cli#654 and clerk/clerk-evals#83).
+name: Prompt gate nightly
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  repository_dispatch:
+    types: [clerk_cli_released]
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: decisions, or agent-runs (creates accountless Clerk apps; needs PROMPT_AGENT_RUNS=enabled)
+        required: true
+        default: decisions
+        type: choice
+        options: [decisions, agent-runs]
+
+permissions:
+  contents: read
+
+jobs:
+  decisions:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.gate == 'decisions')
+    uses: ./.github/workflows/prompt-gate.yml
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    with:
+      gate: decisions
+      prompt-repo: skills
+      target-repo: clerk/skills
+      harness-ref: ${{ github.sha }}
+      scope: nightly
+      post-results: false
+    secrets:
+      VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+
+  agent-runs:
+    if: >-
+      vars.PROMPT_AGENT_RUNS == 'enabled' && (
+        github.event_name == 'schedule' ||
+        github.event_name == 'repository_dispatch' ||
+        (github.event_name == 'workflow_dispatch' && inputs.gate == 'agent-runs'))
+    uses: ./.github/workflows/prompt-gate.yml
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    with:
+      gate: agent-runs
+      prompt-repo: skills
+      target-repo: clerk/skills
+      harness-ref: ${{ github.sha }}
+      scope: nightly
+      post-results: false
+    secrets:
+      VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+
+  notify-failure:
+    needs: [decisions, agent-runs]
+    if: always() && (needs.decisions.result == 'failure' || needs.agent-runs.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Alert the eval automation owner
+        env:
+          WEBHOOK_URL: ${{ secrets.DOCS_SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$WEBHOOK_URL" ]]; then
+            echo '::error::DOCS_SLACK_WEBHOOK_URL is not configured; the prompt gate alert could not be sent to #team-docs'
+            exit 1
+          fi
+          payload="$(jq -n --arg url "$RUN_URL" '{text: ("Prompt gate nightly found drift in clerk/skills main or did not complete. Investigate: " + $url)}')"
+          curl --fail --silent --show-error --max-time 15 -X POST -H 'Content-type: application/json' --data "$payload" "$WEBHOOK_URL"

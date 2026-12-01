@@ -44,8 +44,12 @@ export type Versions = {
   harnessSha: string
 }
 
-/** A smoke run tests each agent's first case with one trial per side and never adds trials. */
-export type GateScope = 'full' | 'smoke'
+/**
+ * `full`: a PR. `smoke`: each agent's first case, one trial per side, no extra trials.
+ * `nightly`: the base branch's prompt alone, at the maximum trial count, against the previous
+ * nightly run's results, to catch drift from agent or CLI upgrades that no PR caused.
+ */
+export type GateScope = 'full' | 'smoke' | 'nightly'
 
 export function planCells(
   variants: readonly PromptVariant[],
@@ -63,7 +67,7 @@ export function planCells(
       })),
     ),
   )
-  if (scope === 'full') return cells
+  if (scope !== 'smoke') return cells
   return cells.filter(
     (cell, index) => cells.findIndex((other) => other.agent === cell.agent) === index,
   )
@@ -99,6 +103,44 @@ export function baselineKey(
   ).slice(0, 32)
 }
 
+/**
+ * Key for the previous nightly run's results of a case. It ignores versions and prompt text on
+ * purpose: the nightly run compares today's agents and CLI against yesterday's.
+ */
+export function nightlyKey(mode: Mode, cell: Cell, promptPath: string): string {
+  return sha256(
+    JSON.stringify({
+      nightly: mode.name,
+      prompt: promptPath,
+      agent: cell.agent,
+      fixture: cell.fixture,
+      skills: cell.skills,
+    }),
+  ).slice(0, 32)
+}
+
+/**
+ * Key for a finished PR verdict: everything the verdict depends on. A commit that changes none of
+ * it, such as an edit outside the covered prompts, reuses the verdict without running trials.
+ */
+export function verdictKey(input: {
+  mode: Mode
+  variants: readonly { path: string; pr: { sha256: string }; main: { sha256: string } }[]
+  scenarioFile: string
+  lint: readonly unknown[]
+  versions: Versions
+}): string {
+  return sha256(
+    JSON.stringify({
+      gate: input.mode.name,
+      prompts: input.variants.map((v) => [v.path, v.pr.sha256, v.main.sha256]),
+      scenarios: sha256(input.scenarioFile),
+      lint: input.lint,
+      versions: input.versions,
+    }),
+  ).slice(0, 40)
+}
+
 function range(from: number, to: number): number[] {
   return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index)
 }
@@ -128,7 +170,8 @@ export function shardsFor(
 }
 
 export function initialTrials(mode: Mode, scope: GateScope): number {
-  return scope === 'smoke' ? 1 : mode.initialTrials
+  if (scope === 'smoke') return 1
+  return scope === 'nightly' ? mode.maxTrials : mode.initialTrials
 }
 
 export function resultsFor(
@@ -151,7 +194,7 @@ export function cellsToExtend(
   results: readonly TrialResult[],
   scope: GateScope,
 ): Cell[] {
-  if (scope === 'smoke') return []
+  if (scope !== 'full') return []
   return cells.filter((cell) => {
     const trials = resultsFor(results, cell)
     if (trials.some((trial) => trial.status === 'inconclusive')) return false

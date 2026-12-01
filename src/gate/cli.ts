@@ -1,7 +1,7 @@
 /**
  * The prompt gate's steps, called by `.github/workflows/prompt-gate.yml`. See src/gate/README.md.
  *
- *   bun src/gate/cli.ts prepare   --gate decisions|agent-runs --repo skills|docs --head-dir D --main-dir D [--run] [--scope smoke] [--versions F] [--baselines-dir D] --out D
+ *   bun src/gate/cli.ts prepare   --gate decisions|agent-runs --repo skills|docs --head-dir D --main-dir D [--scope smoke|nightly] --versions F [--baselines-dir D] --out D
  *   bun src/gate/cli.ts run-shard --plan F --shard JSON --out D [--claims-dir D]
  *   bun src/gate/cli.ts extend    --plan F --results-dir D
  *   bun src/gate/cli.ts decide    --plan F --results-dir D --out D --head-sha S --main-sha S
@@ -16,6 +16,8 @@ import { MODELS, MODES, type Mode, type ModeName } from './modes'
 import {
   baselineKey,
   cellKey,
+  nightlyKey,
+  verdictKey,
   cellsToExtend,
   extensionShards,
   initialTrials,
@@ -28,7 +30,7 @@ import {
   type TrialResult,
   type Versions,
 } from './plan'
-import { DOCS_SHARED_PATH, planPrompts, type PromptPlan } from './prompts'
+import { DOCS_SHARED_PATH, nightlyVariants, planPrompts, type PromptPlan } from './prompts'
 import { runShard } from './run-shard'
 import { parseScenarioFile, SCENARIO_FILES, type PromptRepo, type ScenarioFile } from './scenarios'
 import { judgeGate, renderSummary } from './verdict'
@@ -54,7 +56,6 @@ const { values } = parseArgs({
     repo: { type: 'string' },
     'head-dir': { type: 'string' },
     'main-dir': { type: 'string' },
-    run: { type: 'boolean', default: false },
     scope: { type: 'string', default: 'full' },
     versions: { type: 'string' },
     'baselines-dir': { type: 'string' },
@@ -176,13 +177,26 @@ async function prepare(): Promise<void> {
   const sharedChanged =
     repo === 'docs' &&
     readOptional(headDir, DOCS_SHARED_PATH) !== readOptional(mainDir, DOCS_SHARED_PATH)
-  const prompts = planPrompts({
-    repo,
-    scenarios,
-    readHead: (file) => readOptional(headDir, file),
-    readMain: (file) => readOptional(mainDir, file),
-    skillsMainPrompt: sharedChanged ? await skillsMainPrompt() : undefined,
-  })
+  const prompts =
+    scope === 'nightly'
+      ? {
+          variants: nightlyVariants({
+            repo,
+            scenarios,
+            read: (file) => readOptional(mainDir, file),
+          }),
+          unchanged: [],
+          upstream: [],
+          added: [],
+          lint: [],
+        }
+      : planPrompts({
+          repo,
+          scenarios,
+          readHead: (file) => readOptional(headDir, file),
+          readMain: (file) => readOptional(mainDir, file),
+          skillsMainPrompt: sharedChanged ? await skillsMainPrompt() : undefined,
+        })
   const cells = planCells(prompts.variants, scenarios, scope)
   const plan: GatePlan = {
     gate: mode.name,
@@ -206,17 +220,6 @@ async function prepare(): Promise<void> {
     })
     return
   }
-  if (!values.run) {
-    await writeFile(path.join(out, 'plan.json'), JSON.stringify(plan, null, 2))
-    await output({
-      decision: 'needs-run',
-      state: 'pending',
-      description: `Setup prompt changed. Add the label to run ${mode.title.toLowerCase()}.`,
-      matrix: matrix([]),
-    })
-    return
-  }
-
   // The workflow resolves tool versions; the models are part of the harness.
   const versions: Versions = {
     ...(JSON.parse(readFileSync(required('versions'), 'utf8')) as Omit<Versions, 'models'>),
@@ -234,7 +237,10 @@ async function prepare(): Promise<void> {
   }
   for (const cell of cells) {
     const variant = prompts.variants.find((candidate) => candidate.id === cell.variant)!
-    const key = baselineKey(mode, cell, variant.main.sha256, versions)
+    const key =
+      scope === 'nightly'
+        ? nightlyKey(mode, cell, variant.path)
+        : baselineKey(mode, cell, variant.main.sha256, versions)
     plan.baselineKeys[cellKey(cell)] = key
     // Stored results belong to the test case, not to the variant id or scenario id they ran under.
     plan.cached.push(...(baselines.get(key) ?? []).map((result) => ({ ...result, ...cell })))
@@ -247,6 +253,16 @@ async function prepare(): Promise<void> {
     state: 'pending',
     description: `Running ${cells.length} cases in ${shards.length} jobs${reused ? ` (reusing main for ${reused})` : ''}`,
     matrix: matrix(shards),
+    verdict_key:
+      scope === 'full'
+        ? verdictKey({
+            mode,
+            variants: prompts.variants,
+            scenarioFile: scenarioText,
+            lint: prompts.lint,
+            versions,
+          })
+        : '',
   })
 }
 
@@ -342,7 +358,11 @@ async function decide(): Promise<void> {
   const out = required('out')
   await mkdir(path.join(out, 'baselines'), { recursive: true })
   for (const cell of plan.cells) {
-    const main = resultsFor(results, cell, 'main')
+    // A nightly run's own results are the next night's baseline.
+    const main =
+      plan.scope === 'nightly'
+        ? resultsFor(results, cell, 'pr').map((result) => ({ ...result, side: 'main' as const }))
+        : resultsFor(results, cell, 'main')
     const key = plan.baselineKeys[cellKey(cell)]
     // Only fully completed base results are reusable; anything inconclusive reruns next time.
     if (!key || !main.length || main.some((result) => result.status !== 'completed')) continue
@@ -369,13 +389,19 @@ async function decide(): Promise<void> {
   )
   const tokens = completed.reduce((sum, result) => sum + (result.tokens ?? 0), 0)
   await writeFile(path.join(out, 'summary.md'), summary)
+  const state = verdict.outcome === 'pass' ? 'success' : 'failure'
+  // Inconclusive verdicts depend on luck, not content, so only the others are reused.
+  const reusable = verdict.outcome !== 'inconclusive'
   await writeFile(
     path.join(out, 'verdict.json'),
-    JSON.stringify({ ...verdict, trials: completed.length, tokens }, null, 2),
+    JSON.stringify({ ...verdict, state, reusable, trials: completed.length, tokens }, null, 2),
   )
   await output({
     outcome: verdict.outcome,
-    state: verdict.outcome === 'pass' ? 'success' : 'failure',
+    state,
+    reusable: String(reusable),
+    trials: String(completed.length),
+    tokens: String(tokens),
     description: verdict.description,
   })
 }

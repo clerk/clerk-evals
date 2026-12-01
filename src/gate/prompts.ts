@@ -84,3 +84,29 @@ export function planPrompts(input: {
   })
   return plan
 }
+
+/** Nightly runs test the base branch's prompts as they are, against the previous night. */
+export function nightlyVariants(input: {
+  repo: PromptRepo
+  scenarios: ScenarioFile
+  read: (path: string) => string | undefined
+}): PromptVariant[] {
+  return input.scenarios.suites.flatMap((suite, index) => {
+    const promptPath = suitePromptPath(SCENARIO_FILES[input.repo], suite)
+    const raw = input.read(promptPath)
+    if (raw === undefined)
+      throw new Error(`The scenario file names a missing prompt: ${promptPath}`)
+    const text = renderPrompt(suite, raw)
+    const rendered = { content: text, sha256: sha256(text) }
+    return [
+      {
+        id: `v${index}`,
+        suite: index,
+        path: promptPath,
+        label: suite.label,
+        pr: rendered,
+        main: rendered,
+      },
+    ]
+  })
+}

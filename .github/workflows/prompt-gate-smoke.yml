@@ -48,7 +48,6 @@ jobs:
       fallback-scenarios: src/gate/scenarios/skills.json
       harness-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       scope: smoke
-      force-run: true
       post-results: false
     secrets:
       VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}

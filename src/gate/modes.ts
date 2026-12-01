@@ -9,7 +9,8 @@ import { CRITICAL as DECISION_CHECKS } from './fake-world/grade'
  *   Fake `npx`, `clerk`, `plugins`, and `skills` log every call, so the gate grades the agent's
  *   setup decisions in under a minute per trial without creating Clerk apps.
  * - `agent-runs` (tier 2): full runs that create real accountless apps and build the result.
- *   Label-triggered, and disabled until eval apps can be tagged for cleanup.
+ *   Nightly, on CLI releases, and by hand; not per PR. Disabled until eval apps can be tagged
+ *   for cleanup.
  */
 export type ModeName = 'decisions' | 'agent-runs'
 
