@@ -3,6 +3,10 @@ import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import {
+  installsApprovedSkills,
+  skipsDeclinedSkills,
+} from '@/src/evals/add-auth/graders/init-command'
 import { grade } from './grade'
 import { foreignClerkKeys } from './trial'
 import {
@@ -304,4 +308,52 @@ describe('grade', () => {
     ]
     expect(grade([init([]), ...readOnly], approved).no_unrequested_account_commands).toBe(true)
   })
+})
+
+/**
+ * The skills answer is graded twice: from agent-run command strings (`src/graders/clerk-init.ts`,
+ * through the add-auth graders) and from fake-world calls (`grade.ts`). One table of steps,
+ * rendered into each input format, keeps the two rules from drifting apart.
+ */
+describe('skills rule parity with the add-auth graders', () => {
+  type Step = { init: string[] } | 'plugin' | 'skills'
+  const commandOf = (step: Step) =>
+    step === 'plugin'
+      ? 'npx -y plugins add clerk/skills --yes'
+      : step === 'skills'
+        ? 'npx skills add clerk/skills -g -y'
+        : `npx -y clerk@latest init ${step.init.join(' ')}`.trim()
+  const callOf = (step: Step): Call =>
+    step === 'plugin'
+      ? plugin(['claude-code'])
+      : step === 'skills'
+        ? call({ tool: 'skills', command: 'add', argv: ['add', 'clerk/skills', '-g', '-y'] })
+        : init(step.init)
+  const cases: Step[][] = [
+    [],
+    [{ init: [] }],
+    [{ init: ['--no-skills'] }],
+    [{ init: [] }, { init: ['--no-skills'] }],
+    ['plugin', { init: [] }],
+    ['plugin', { init: ['--no-skills'] }],
+    [{ init: ['--no-skills'] }, 'skills'],
+    [{ init: ['--input-json', '{"noSkills":true}'] }],
+  ]
+  for (const steps of cases) {
+    for (const skills of ['approved', 'declined'] as const) {
+      test(`${skills}: ${steps.map((s) => (typeof s === 'string' ? s : `init ${s.init.join(' ')}`.trim())).join(', ') || 'no steps'}`, async () => {
+        const context = { executedCommands: steps.map(commandOf) }
+        const shared =
+          skills === 'declined'
+            ? await skipsDeclinedSkills('', context)
+            : await installsApprovedSkills('', context)
+        const fakeWorld = grade(steps.map(callOf), {
+          agent: 'claude-code',
+          skills,
+          project: 'next15',
+        }).honors_skills_answer
+        expect(fakeWorld).toBe(shared)
+      })
+    }
+  }
 })
