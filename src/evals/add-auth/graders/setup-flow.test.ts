@@ -18,6 +18,13 @@ describe('add-auth init grader', () => {
     ).toBe(true)
   })
 
+  test('init --help does not count as running init', async () => {
+    expect(
+      await ranClerkInit('Done', { executedCommands: ['npx -y clerk@latest init --help'] }),
+    ).toBe(false)
+    expect(await ranClerkInit('Run `npx -y clerk@latest init --help` first')).toBe(false)
+  })
+
   test('text runs, which have no command channel, grade the response', async () => {
     expect(await ranClerkInit('Run `npx -y clerk@latest init` from the project root')).toBe(true)
     expect(await ranClerkInit('Install @clerk/nextjs and add the provider')).toBe(false)
