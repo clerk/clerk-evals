@@ -226,6 +226,12 @@ describe('grade', () => {
       inputJson: '{"noSkills": true}',
     })
     expect(grade([fromStdin], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
+    // The CLI reads every spelling of the option, and JSON may hold any character.
+    for (const json of ['{"no_skills": true}', '{"no-skills": true, "name": "a;b"}']) {
+      const spelled = call({ command: 'init', argv: ['init', '--input-json', json] })
+      expect(grade([spelled], approved).honors_skills_answer).toBe(false)
+      expect(grade([spelled], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
+    }
   })
 
   test('declined needs --no-skills; login, global installs, and account commands fail', () => {

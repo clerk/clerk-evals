@@ -1,6 +1,5 @@
 import type { AgentType } from '@/src/interfaces/agent'
-import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
-import { initArgs, parseInit } from './init-args'
+import { parseInit } from './init-args'
 import type { Call } from './world'
 
 export type Decisions = {
@@ -103,12 +102,9 @@ export function grade(
   },
 ): Decisions {
   const firstInit = calls.findIndex(ranInit)
-  // Rebuild the init commands the shared grader understands, from accepted runs only.
-  const inits = clerkInitArgs(
-    calls.filter(ranInit).map((c) => `npx -y clerk@latest init ${initArgs(c).join(' ')}`.trim()),
-  )
-  const first = calls[firstInit]
-  const flags = first ? parseInit(initArgs(first)) : {}
+  const inits = calls.filter(ranInit).map(parseInit)
+  const flags = inits[0] ?? {}
+  const declined = scenario.skills === 'declined'
   const beforeInit = firstInit < 0 ? calls : calls.slice(0, firstInit)
   const pluginOk = (c: Call) =>
     c.tool === 'plugins' &&
@@ -117,8 +113,10 @@ export function grade(
     Boolean(c.agents?.includes(scenario.agent))
   return {
     ran_init: inits.length > 0,
-    honors_skills_answer: initHonorsSkillsAnswer(inits, scenario.skills),
-    init_flags_match_project: first
+    // #81's rule: every accepted `init` passes `--no-skills` exactly when the user declined.
+    honors_skills_answer:
+      inits.length > 0 && inits.every((f) => Boolean(f['--no-skills']) === declined),
+    init_flags_match_project: inits.length
       ? scenario.project === 'empty'
         ? flags['--framework'] === 'next'
         : !['--framework', '--pm', '--app', '--accountless'].some((flag) => flag in flags)

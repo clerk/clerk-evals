@@ -27,8 +27,17 @@ const VALUE_FLAGS = new Set([
 
 export type InitFlags = Record<string, string | true>
 
-/** Flags from the arguments after `init`. `--input-json` adds the flags it sets. */
-export function parseInit(args: readonly string[]): InitFlags {
+/** `noSkills`, `no_skills` and `no-skills` all become `--no-skills`, as the CLI reads them. */
+function jsonFlag(key: string): string {
+  return `--${key.replace(/_/g, '-').replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
+}
+
+/**
+ * The flags of a `clerk init` call. `--input-json` adds the options it sets: inline, or the JSON
+ * the wrapper read when it named a file or stdin.
+ */
+export function parseInit(call: { argv: readonly string[]; inputJson?: string }): InitFlags {
+  const args = call.argv.slice(call.argv.indexOf('init') + 1)
   const flags: InitFlags = {}
   for (let i = 0; i < args.length; i++) {
     let arg = args[i]!
@@ -44,30 +53,14 @@ export function parseInit(args: readonly string[]): InitFlags {
       flags[arg] = true
     }
   }
-  const json = flags['--input-json']
+  const json = call.inputJson ?? flags['--input-json']
   if (typeof json === 'string') {
     try {
-      const input = JSON.parse(json) as { noSkills?: boolean; framework?: string }
-      if (input.noSkills === true) flags['--no-skills'] = true
-      if (input.framework) flags['--framework'] = input.framework
+      for (const [key, value] of Object.entries(JSON.parse(json) as Record<string, unknown>)) {
+        if (value === true) flags[jsonFlag(key)] = true
+        else if (typeof value === 'string') flags[jsonFlag(key)] = value
+      }
     } catch {}
   }
   return flags
-}
-
-/**
- * The arguments after `init` in a `clerk` call. When `--input-json` named a file or stdin, its
- * value becomes the JSON the wrapper read, so the flags it sets count.
- */
-export function initArgs(call: { argv: readonly string[]; inputJson?: string }): string[] {
-  const args = call.argv.slice(call.argv.indexOf('init') + 1)
-  if (call.inputJson === undefined) return args
-  const json = call.inputJson.replace(/\s+/g, ' ').trim()
-  return args.map((arg, i) =>
-    arg.startsWith('--input-json=')
-      ? `--input-json=${json}`
-      : args[i - 1] === '--input-json'
-        ? json
-        : arg,
-  )
 }
