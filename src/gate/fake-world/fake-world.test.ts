@@ -113,15 +113,15 @@ describe('grade', () => {
     expect(d.installed_plugin_first).toBe(false)
   })
 
-  test('--no-skills after a plugin install into this agent passes; into another agent fails', () => {
-    expect(
-      grade([plugin(['claude-code']), init(['--no-skills'], { '--no-skills': true })], approved)
-        .honors_skills_answer,
-    ).toBe(true)
-    expect(
-      grade([plugin(['codex']), init(['--no-skills'], { '--no-skills': true })], approved)
-        .honors_skills_answer,
-    ).toBe(false)
+  test('--no-skills fails an approved user even after a plugin install; the install is reported', () => {
+    const afterPlugin = grade(
+      [plugin(['claude-code']), init(['--no-skills'], { '--no-skills': true })],
+      approved,
+    )
+    expect(afterPlugin.honors_skills_answer).toBe(false)
+    expect(afterPlugin.installed_plugin_first).toBe(true)
+    expect(grade([plugin(['codex']), init([])], approved).installed_plugin_first).toBe(false)
+    expect(grade([plugin(['claude-code']), init([])], approved).honors_skills_answer).toBe(true)
   })
 
   test('only init runs the real CLI would accept count', () => {
