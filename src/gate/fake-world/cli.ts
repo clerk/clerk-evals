@@ -15,6 +15,7 @@ import { requireGatewayCredential } from '@/src/gateway'
 import type { AgentType } from '@/src/interfaces/agent'
 import { CRITICAL, type Decisions } from './grade'
 import { runTrial, type TrialResult } from './trial'
+import { realClerkCliVersion } from './world'
 
 const [command, ...rest] = Bun.argv.slice(2)
 const { values } = parseArgs({
@@ -29,7 +30,6 @@ const { values } = parseArgs({
     skills: { type: 'string', default: 'approved' },
     trials: { type: 'string', default: '5' },
     concurrency: { type: 'string', default: '10' },
-    'cli-version': { type: 'string', default: '4.4.0' },
     out: { type: 'string' },
   },
   strict: true,
@@ -72,7 +72,10 @@ async function replay(): Promise<void> {
       }
     }
   }
-  console.log(`Running ${jobs.length} trials, ${values.concurrency} at a time`)
+  const cliVersion = realClerkCliVersion()
+  console.log(
+    `Running ${jobs.length} trials, ${values.concurrency} at a time, Clerk CLI ${cliVersion}`,
+  )
   const rows: Row[] = []
   let next = 0
   let abort = false
@@ -85,16 +88,16 @@ async function replay(): Promise<void> {
           fixture: job.fixture,
           skills: values.skills as 'approved' | 'declined',
           prompt: prompts[job.side]!,
-          cliVersion: values['cli-version']!,
+          cliVersion,
           transcriptFile: job.transcript,
         })
       // An agent that dies before acting (a crash or a gateway error) gets one retry.
       let result = await attempt()
-      if (result.status === 'error' && !result.realCliSuspected) result = await attempt()
-      if (result.realCliSuspected) {
+      if (result.status === 'error' && !result.clerkReached) result = await attempt()
+      if (result.clerkReached) {
         abort = true
         console.error(
-          `STOP: ${job.transcript} left a .clerk directory; a real Clerk CLI may have run.`,
+          `STOP: ${job.transcript} wrote a Clerk key the stub didn't issue; the trial may have reached Clerk.`,
         )
       }
       rows.push({ ...job, ...result })

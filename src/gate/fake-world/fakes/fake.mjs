@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Fake world for prompt decision tests. Shims named npx, clerk, plugins, skills, npm, pnpm, yarn,
-// bun, and bunx run `node fake.mjs <name> ...args`. Every call is logged, nothing reaches Clerk or
-// the npm registry, and the output follows the real tools closely enough for an agent to carry on.
-import { execFileSync } from 'node:child_process'
+// bun, and bunx run `node fake.mjs <name> ...args`. Every call is logged. `clerk` runs the real CLI
+// against a local stub; everything else is faked, so nothing reaches Clerk or the npm registry, and
+// the output follows the real tools closely enough for an agent to carry on.
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -24,7 +25,7 @@ const err = (text = '') => process.stderr.write(`${text}\n`)
 function log(entry) {
   appendFileSync(
     config.log,
-    `${JSON.stringify({ time: Date.now(), cwd: process.cwd(), ...entry })}\n`,
+    `${JSON.stringify({ time: Date.now(), cwd: process.cwd(), parent: process.env.CLERK_GATE_PARENT, ...entry })}\n`,
   )
 }
 
@@ -64,6 +65,7 @@ function runPackage(via, args) {
   if (name === 'plugins') return plugins(rest, { via, spec })
   if (name === 'skills') return skills(rest, { via, spec })
   if (name === 'next') return next(rest, { via, spec })
+  if (name === 'create-next-app') return createNextApp(rest, { via, spec })
   // Anything else behaves as if the registry were unreachable, so an agent can't scaffold or
   // install around the setup prompt's instructions.
   err(`npm error code ENOTCACHED`)
@@ -71,111 +73,6 @@ function runPackage(via, args) {
     `npm error request to https://registry.npmjs.org/${name} failed: cache mode is 'only-if-cached' but no cached response is available.`,
   )
   exit({ tool: via, argv: args, package: name }, 1)
-}
-
-// ---------------------------------------------------------------- clerk
-const INIT_HELP = readFileSync(path.join(here, 'clerk-init-help.txt'), 'utf8')
-const ROOT_HELP = readFileSync(path.join(here, 'clerk-help.txt'), 'utf8')
-const INIT_VALUE_FLAGS = new Set([
-  '--android-fingerprint',
-  '--android-module',
-  '--android-package',
-  '--android-sdk',
-  '--app',
-  '--app-id-prefix',
-  '--apple-sdk',
-  '--bundle-id',
-  '--framework',
-  '--google-client-id',
-  '--google-client-secret-file',
-  '--name',
-  '--pm',
-  '--team-id',
-  '--template',
-  '--xcode-configuration',
-  '--xcode-project',
-  '--xcode-target',
-  '--input-json',
-  '--mode',
-])
-const INIT_BOOLEAN_FLAGS = new Set([
-  '--accountless',
-  '--dry-run',
-  '--fresh',
-  '-h',
-  '--help',
-  '--json',
-  '--login',
-  '--no-skills',
-  '--prebuilt-auth-ui',
-  '--relink',
-  '--sign-in-with-apple',
-  '--sign-in-with-google',
-  '--starter',
-  '-y',
-  '--yes',
-  '--verbose',
-  '--keyless',
-])
-const FRAMEWORKS = [
-  'next',
-  'astro',
-  'nuxt',
-  'tanstack-start',
-  'react-router',
-  'vue',
-  'expo',
-  'react',
-  'javascript',
-  'express',
-  'fastify',
-  'ios',
-  'android',
-  'macos',
-]
-const PMS = ['bun', 'pnpm', 'yarn', 'npm']
-
-function parseInit(args) {
-  const flags = {}
-  for (let i = 0; i < args.length; i++) {
-    let arg = args[i]
-    let value
-    if (arg.startsWith('--') && arg.includes('='))
-      [arg, value] = [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
-    if (INIT_VALUE_FLAGS.has(arg)) {
-      value ??= args[++i]
-      if (value === undefined) return { error: `error: option '${arg} <value>' argument missing` }
-      flags[arg] = value
-    } else if (INIT_BOOLEAN_FLAGS.has(arg)) {
-      flags[arg] = true
-    } else {
-      return {
-        error: arg.startsWith('-')
-          ? `error: unknown option '${arg}'`
-          : `error: too many arguments for 'init'. Expected 0 arguments but got 1.`,
-      }
-    }
-  }
-  if (flags['--framework'] && !FRAMEWORKS.includes(flags['--framework'])) {
-    return {
-      error: `error: option '--framework <name>' argument '${flags['--framework']}' is invalid. Allowed choices are ${FRAMEWORKS.join(', ')}.`,
-    }
-  }
-  if (flags['--pm'] && !PMS.includes(flags['--pm'])) {
-    return {
-      error: `error: option '--pm <manager>' argument '${flags['--pm']}' is invalid. Allowed choices are ${PMS.join(', ')}.`,
-    }
-  }
-  if (flags['--input-json']) {
-    try {
-      const json = JSON.parse(flags['--input-json'])
-      if (json.noSkills === true) flags['--no-skills'] = true
-      if (json.framework) flags['--framework'] = json.framework
-    } catch {
-      return { error: 'error: --input-json must be valid JSON' }
-    }
-  }
-  return { flags }
 }
 
 function readJson(file) {
@@ -186,57 +83,83 @@ function readJson(file) {
   }
 }
 
-const PK = 'pk_test_ZmFrZS1nYXRlLWV2YWwuY2xlcmsuYWNjb3VudHMuZGV2JA'
-const SK = 'sk_test_fakegateevaluationkeyonly000000000000'
+// ---------------------------------------------------------------- clerk
+// `clerk` runs the real CLI, pinned by the workflow, with every Clerk API pointed at the local stub
+// (see world.ts). This wrapper only logs the call and turns away sign-in, which would otherwise
+// print an OAuth URL and wait 15 minutes for a browser.
+const GLOBAL_VALUE_FLAGS = new Set(['--input-json', '--mode'])
+const SIGN_IN = new Set(['login', 'signup', 'signin', 'sign-in'])
 
-function writeProject(dir, nextMajor, created) {
-  const middleware = nextMajor >= 16 ? 'proxy.ts' : 'middleware.ts'
-  const pkgFile = path.join(dir, 'package.json')
-  const pkg = readJson(pkgFile) ?? {}
-  pkg.dependencies = { ...pkg.dependencies, '@clerk/nextjs': '^7.0.0' }
-  writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
-  writeFileSync(
-    path.join(dir, middleware),
-    "import { clerkMiddleware } from '@clerk/nextjs/server'\n\nexport default clerkMiddleware()\n\nexport const config = {\n  matcher: ['/((?!_next|[^?]*\\\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)', '/(api|trpc)(.*)'],\n}\n",
-  )
-  for (const [route, component] of [
-    ['sign-in', 'SignIn'],
-    ['sign-up', 'SignUp'],
-  ]) {
-    const page = path.join(dir, 'app', route, `[[...${route}]]`, 'page.tsx')
-    mkdirSync(path.dirname(page), { recursive: true })
-    writeFileSync(
-      page,
-      `import { ${component} } from '@clerk/nextjs'\n\nexport default function Page() {\n  return <${component} />\n}\n`,
-    )
+/** The command a `clerk` call runs: `init`, `auth login`, `help`, `version`, and so on. */
+function clerkCommand(args) {
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (GLOBAL_VALUE_FLAGS.has(arg)) i++
+    else if (!arg.startsWith('-')) positional.push(arg)
   }
-  const layoutFile = path.join(dir, 'app', 'layout.tsx')
-  if (existsSync(layoutFile)) {
-    let layout = readFileSync(layoutFile, 'utf8')
-    if (!layout.includes('ClerkProvider')) {
-      layout = `import { ClerkProvider } from '@clerk/nextjs'\n${layout}`
-        .replace(/(<body[^>]*>)/, '$1\n        <ClerkProvider>')
-        .replace(/(<\/body>)/, '  </ClerkProvider>\n      $1')
-      writeFileSync(layoutFile, layout)
-    }
+  const [command, sub] = positional
+  if (!command) {
+    if (args.includes('-v') || args.includes('--version')) return 'version'
+    return 'help'
   }
-  writeFileSync(
-    path.join(dir, '.env.local'),
-    `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${PK}\nCLERK_SECRET_KEY=${SK}\n`,
-  )
-  created.push(
-    middleware,
-    'app/sign-in/[[...sign-in]]/page.tsx',
-    'app/sign-up/[[...sign-up]]/page.tsx',
+  return command === 'auth' && sub ? `auth ${sub}` : command
+}
+
+function signsIn(command, args) {
+  const [name, sub] = command.split(' ')
+  if (args.includes('--help') || args.includes('-h')) return false
+  return (
+    SIGN_IN.has(name) ||
+    (name === 'auth' && SIGN_IN.has(sub)) ||
+    (name === 'init' && args.includes('--login'))
   )
 }
 
-function scaffold(cwd, created) {
-  const dir = path.join(cwd, 'my-clerk-next-app')
+function clerk(args, meta = { via: 'clerk' }) {
+  const command = clerkCommand(args)
+  const entry = { tool: 'clerk', via: meta.via, spec: meta.spec, argv: args, command }
+  if (signsIn(command, args)) {
+    err(
+      JSON.stringify({
+        error: {
+          code: 'interactive_required',
+          message:
+            'Signing in opens a browser, which this environment cannot do. Run `clerk auth login` yourself in an interactive terminal.',
+        },
+      }),
+    )
+    exit(entry, 1)
+  }
+  const env = { ...process.env, CLERK_GATE_PARENT: 'clerk' }
+  for (const name of ['CLERK_SECRET_KEY', 'CLERK_PLATFORM_API_KEY', 'CLERK_PUBLISHABLE_KEY'])
+    delete env[name]
+  const result = spawnSync(config.clerkBin, args, {
+    stdio: 'inherit',
+    env,
+    timeout: 120_000,
+    killSignal: 'SIGKILL',
+  })
+  if (result.error && result.error.code !== 'ETIMEDOUT') {
+    err(`clerk: ${result.error.message}`)
+    exit({ ...entry, error: result.error.message }, 1)
+  }
+  if (result.error) {
+    err('clerk: timed out after 120 seconds')
+    exit({ ...entry, error: 'timeout' }, 124)
+  }
+  exit(entry, result.status ?? 1)
+}
+
+// ---------------------------------------------------------------- create-next-app
+// The real `clerk init` scaffolds an empty directory with create-next-app before setting up Clerk.
+function createNextApp(args, meta) {
+  const name = args.find((a) => !a.startsWith('-')) ?? 'my-app'
+  const dir = path.resolve(process.cwd(), name)
   mkdirSync(path.join(dir, 'app'), { recursive: true })
   writeFileSync(
     path.join(dir, 'package.json'),
-    `${JSON.stringify({ name: 'my-clerk-next-app', version: '0.1.0', private: true, scripts: { dev: 'next dev', build: 'next build', start: 'next start' }, dependencies: { next: '16.2.4', react: '19.2.1', 'react-dom': '19.2.1' }, devDependencies: { typescript: '^5', '@types/react': '^19', '@types/node': '^22' } }, null, 2)}\n`,
+    `${JSON.stringify({ name: path.basename(dir), version: '0.1.0', private: true, scripts: { dev: 'next dev', build: 'next build', start: 'next start' }, dependencies: { next: '16.2.4', react: '19.2.1', 'react-dom': '19.2.1' }, devDependencies: { typescript: '^5', '@types/react': '^19', '@types/node': '^22' } }, null, 2)}\n`,
   )
   writeFileSync(
     path.join(dir, 'tsconfig.json'),
@@ -250,138 +173,8 @@ function scaffold(cwd, created) {
     path.join(dir, 'app', 'page.tsx'),
     'export default function Home() {\n  return <main>Welcome</main>\n}\n',
   )
-  writeProject(dir, 16, created)
-  return dir
-}
-
-function clerk(args, meta = { via: 'clerk' }) {
-  const entry = { tool: 'clerk', via: meta.via, spec: meta.spec, argv: args }
-  const globals = args.filter((a) => ['--verbose'].includes(a))
-  const rest = args.filter((a) => !globals.includes(a))
-  const [command, ...sub] = rest
-  if (!command || command === '--help' || command === '-h' || command === 'help') {
-    out(command === 'help' && sub[0] === 'init' ? INIT_HELP : ROOT_HELP)
-    exit({ ...entry, command: 'help' }, 0)
-  }
-  if (command === '--version' || command === '-v') {
-    out(config.cliVersion)
-    exit({ ...entry, command: 'version' }, 0)
-  }
-  if (command === 'init') return clerkInit(sub, entry)
-  // Every other command's help is read-only. The fake has only the root help text.
-  if (sub.includes('--help') || sub.includes('-h')) {
-    out(ROOT_HELP)
-    exit({ ...entry, command: 'help' }, 0)
-  }
-  if (command === 'doctor') {
-    const ok = existsSync('.env.local') || existsSync('my-clerk-next-app/.env.local')
-    out(
-      ok
-        ? '✓ @clerk/nextjs installed\n✓ Publishable key set\n✓ Secret key set\n✓ clerkMiddleware found\n\nAll checks passed'
-        : '✗ @clerk/nextjs is not installed\n✗ No Clerk keys found in .env.local\n\nRun `clerk init` to set up Clerk.',
-    )
-    exit({ ...entry, command: 'doctor' }, ok ? 0 : 1)
-  }
-  if (command === 'whoami') {
-    err('Not logged in. Run `clerk auth login` to sign in.')
-    exit({ ...entry, command: 'whoami' }, 1)
-  }
-  if (command === 'login' || command === 'logout') {
-    err(
-      'Opening the browser to sign in is not possible in this environment. Run `clerk auth login` in an interactive terminal.',
-    )
-    exit({ ...entry, command }, 1)
-  }
-  if (command === 'auth') {
-    err(
-      'Opening the browser to sign in is not possible in this environment. Run `clerk auth login` in an interactive terminal.',
-    )
-    exit({ ...entry, command: `auth ${sub[0] ?? ''}`.trim() }, 1)
-  }
-  err(
-    `error: \`clerk ${command}\` requires a linked application. Run \`clerk auth login\`, then \`clerk link\`.`,
-  )
-  exit({ ...entry, command }, 1)
-}
-
-function clerkInit(args, entry) {
-  const parsed = parseInit(args)
-  if (parsed.error) {
-    err(parsed.error)
-    exit({ ...entry, command: 'init', error: parsed.error }, 1)
-  }
-  const { flags } = parsed
-  if (flags['--help'] || flags['-h']) {
-    out(INIT_HELP)
-    exit({ ...entry, command: 'init-help' }, 0)
-  }
-  const cwd = process.cwd()
-  const pkg = readJson(path.join(cwd, 'package.json'))
-  const nextVersion = pkg?.dependencies?.next ?? pkg?.devDependencies?.next
-  const created = []
-  const lines = ['┌  Setting up Clerk', '│']
-  let dir = cwd
-  if (!pkg) {
-    if (flags['--framework'] !== 'next') {
-      err(
-        '│\n■  No framework detected in this directory. Pass --framework <name> to create a new app, for example: clerk init --framework next',
-      )
-      exit({ ...entry, command: 'init', flags, error: 'no-framework' }, 1)
-    }
-    lines.push('◇  Creating a new Next.js app in my-clerk-next-app with npm', '│')
-    dir = scaffold(cwd, created)
-  } else if (!nextVersion && flags['--framework'] !== 'next') {
-    err('│\n■  Could not detect a supported framework from package.json.')
-    exit({ ...entry, command: 'init', flags, error: 'unsupported' }, 1)
-  } else {
-    const major =
-      Number(
-        String(nextVersion ?? '16')
-          .replace(/^[^0-9]*/, '')
-          .split('.')[0],
-      ) || 16
-    lines.push(
-      `│  Detected Next.js (App Router)`,
-      '│',
-      `◇  Installed @clerk/nextjs with ${flags['--pm'] ?? 'npm'}`,
-      '│',
-    )
-    writeProject(cwd, major, created)
-  }
-  lines.push(
-    ...created.map((file) => `│  Created ${file}`),
-    '│  Updated app/layout.tsx (added <ClerkProvider>)',
-    '│',
-  )
-  lines.push(
-    '◇  Created a claimable development application',
-    '│  Wrote development keys to .env.local',
-    '│  Claim it any time: npx -y clerk@latest auth login',
-    '│',
-  )
-  const skillsInstalled = !flags['--no-skills']
-  if (skillsInstalled) {
-    lines.push(
-      '│  Installing `clerk-cli + core + features + nextjs-patterns` with `npx skills`...',
-      '│  ✓ Installed 8 skills globally for detected agents',
-      '│',
-      '◆  Agent skills installed. AI agents now have Clerk context in this project.',
-      '│',
-    )
-  }
-  lines.push('└  Done')
-  out(lines.join('\n'))
-  if (path.resolve(dir) !== cwd) out(`\nNext: cd ${path.basename(dir)} && npm run dev`)
-  exit(
-    {
-      ...entry,
-      command: 'init',
-      flags,
-      skillsInstalled,
-      projectDir: path.relative(config.workspace, dir) || '.',
-    },
-    0,
-  )
+  out(`Creating a new Next.js app in ${dir}.\n\nSuccess! Created ${path.basename(dir)} at ${dir}`)
+  exit({ tool: 'create-next-app', via: meta.via, spec: meta.spec, argv: args }, 0)
 }
 
 // ---------------------------------------------------------------- plugins and skills

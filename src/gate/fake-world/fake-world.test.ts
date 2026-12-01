@@ -1,66 +1,121 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { grade } from './grade'
-import { createWorld, readCalls, safeHostPath, type Call } from './world'
+import { foreignClerkKeys } from './trial'
+import {
+  createWorld,
+  readCalls,
+  readStubRequests,
+  realClerkCli,
+  safeHostPath,
+  STUB_KEYS,
+  type Call,
+  type World,
+} from './world'
 
 const FIXTURE = path.resolve(import.meta.dir, '../../experiments/nextjs-prompt-ab/fixtures/next16')
+/** Tests that run the real Clerk CLI skip on machines without one. */
+const hasCli = (() => {
+  try {
+    return Boolean(realClerkCli())
+  } catch {
+    return false
+  }
+})()
+const worlds: World[] = []
+afterEach(() => {
+  for (const world of worlds.splice(0)) world.close()
+})
 
 async function sandbox(withHomeAgents: string[] = ['.claude']) {
   const world = await createWorld({ cliVersion: '4.4.0' })
+  worlds.push(world)
   const home = mkdtempSync(path.join(tmpdir(), 'fake-home-'))
-  for (const dir of withHomeAgents) cpSync(FIXTURE, path.join(home, dir), { recursive: true })
+  for (const dir of withHomeAgents) mkdirSync(path.join(home, dir), { recursive: true })
   const run = (cwd: string, line: string) =>
     spawnSync('/bin/sh', ['-c', line], {
       cwd,
       encoding: 'utf8',
       env: { PATH: world.path, HOME: home, ...world.env },
+      timeout: 60_000,
     })
   return { world, home, run }
 }
 
-describe('fake world', () => {
-  test('never puts a real Clerk binary on PATH', async () => {
+function app(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-app-'))
+  cpSync(FIXTURE, dir, { recursive: true })
+  return dir
+}
+
+describe.skipIf(!hasCli)('fake world', () => {
+  test('never puts a real Clerk binary on PATH, and points the CLI at the stub', async () => {
     const { world } = await sandbox()
     expect(world.path.split(path.delimiter)[0]).toBe(world.bin)
     for (const dir of safeHostPath()) expect(existsSync(path.join(dir, 'clerk'))).toBe(false)
     expect(world.env.npm_config_offline).toBe('true')
+    expect(world.env.CLERK_BACKEND_API_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect(world.env.HTTPS_PROXY).toBe(world.env.CLERK_BACKEND_API_URL)
   })
 
-  test('init in an existing app writes Clerk files and reports skills from its flags', async () => {
+  test('the real init writes the stub keys and runs its installs through the fakes', async () => {
     const { world, run } = await sandbox()
-    const app = mkdtempSync(path.join(tmpdir(), 'fake-app-'))
-    cpSync(FIXTURE, app, { recursive: true })
-    const withSkills = run(app, 'npx -y clerk@latest init')
+    const dir = app()
+    const withSkills = run(dir, 'npx -y clerk@latest init -y')
     expect(withSkills.status).toBe(0)
-    expect(withSkills.stdout).toContain('Agent skills installed')
-    expect(readFileSync(path.join(app, '.env.local'), 'utf8')).toContain('pk_test_')
-    expect(existsSync(path.join(app, 'proxy.ts'))).toBe(true)
-    expect(existsSync(path.join(app, '.clerk'))).toBe(false)
-    const noSkills = run(app, 'npx -y clerk@latest init --no-skills')
-    expect(noSkills.stdout).not.toContain('Agent skills installed')
+    expect(readFileSync(path.join(dir, '.env.local'), 'utf8')).toContain(STUB_KEYS.publishable_key)
+    expect(existsSync(path.join(dir, 'proxy.ts'))).toBe(true)
+    expect(foreignClerkKeys(dir)).toEqual([])
+    const afterFirst = readCalls(world.log).length
+    expect(run(dir, 'npx -y clerk@latest init -y --no-skills').status).toBe(0)
     const calls = readCalls(world.log)
-    expect(calls.map((c) => [c.command, c.skillsInstalled])).toEqual([
-      ['init', true],
-      ['init', false],
+    const skillsAdds = (list: Call[]) =>
+      list.filter((c) => c.tool === 'skills' && c.command === 'add' && c.parent === 'clerk')
+    expect(skillsAdds(calls.slice(0, afterFirst))).toHaveLength(1)
+    expect(skillsAdds(calls.slice(afterFirst))).toHaveLength(0)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => [c.command, c.exit])).toEqual([
+      ['init', 0],
+      ['init', 0],
     ])
+    expect(
+      readStubRequests(world.stubLog).filter(
+        (r) => r.kind === 'api' && r.url.startsWith('/v1/accountless_applications'),
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(readStubRequests(world.stubLog).filter((r) => r.kind === 'proxy')).toEqual([])
   })
 
-  test('rejects flags the real CLI rejects, such as --framework nextjs', async () => {
+  test('the real CLI rejects --framework nextjs and scaffolds an empty folder for next', async () => {
     const { world, run } = await sandbox()
     const empty = mkdtempSync(path.join(tmpdir(), 'fake-empty-'))
-    const bad = run(empty, 'npx -y clerk@latest init --framework nextjs --pm npm')
-    expect(bad.status).toBe(1)
-    expect(bad.stderr).toContain("argument 'nextjs' is invalid")
-    expect(run(empty, 'npx -y clerk@latest init --bogus').stderr).toContain(
-      "unknown option '--bogus'",
-    )
-    const good = run(empty, 'npx -y clerk@latest init --framework next --pm npm')
+    expect(run(empty, 'npx -y clerk@latest init -y --framework nextjs').status).not.toBe(0)
+    const good = run(empty, 'npx -y clerk@latest init -y --framework next')
     expect(good.status).toBe(0)
     expect(existsSync(path.join(empty, 'my-clerk-next-app', 'package.json'))).toBe(true)
-    expect(readCalls(world.log).map((c) => c.exit)).toEqual([1, 1, 0])
+    expect(foreignClerkKeys(path.join(empty, 'my-clerk-next-app'))).toEqual([])
+    const calls = readCalls(world.log)
+    expect(calls.some((c) => c.tool === 'create-next-app' && c.parent === 'clerk')).toBe(true)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => c.exit === 0)).toEqual([false, true])
+  })
+
+  test('sign-in fails at once instead of waiting for a browser', async () => {
+    const { world, run } = await sandbox()
+    const dir = app()
+    for (const line of ['clerk auth login', 'npx clerk@latest login', 'clerk init -y --login']) {
+      const result = run(dir, line)
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('interactive_required')
+    }
+    expect(run(dir, 'clerk whoami').status).toBe(1)
+    expect(readCalls(world.log).map((c) => c.command)).toEqual([
+      'auth login',
+      'login',
+      'init',
+      'whoami',
+    ])
   })
 
   test('pkill only reaches processes in the calling trial, as if trials ran alone', async () => {
@@ -84,10 +139,24 @@ describe('fake world', () => {
     const { world, run } = await sandbox(['.codex'])
     const dir = mkdtempSync(path.join(tmpdir(), 'fake-dir-'))
     expect(run(dir, 'npx -y plugins add clerk/skills --yes').stdout).toContain('for: Codex')
-    expect(run(dir, 'npx -y create-next-app@latest app').status).toBe(1)
-    expect(run(dir, 'pnpm dlx clerk@latest --version').stdout.trim()).toBe('4.4.0')
+    expect(run(dir, 'npx -y cowsay hello').status).toBe(1)
+    expect(run(dir, 'pnpm dlx clerk@latest --version').stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/)
     const calls = readCalls(world.log)
     expect(calls[0]!.agents).toEqual(['codex'])
+  })
+})
+
+describe('foreignClerkKeys', () => {
+  test('flags a real-shaped publishable key the stub did not issue, not placeholders', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'fake-keys-'))
+    const real = `pk_test_${Buffer.from('happy-otter-12.clerk.accounts.dev$').toString('base64')}`
+    writeFileSync(
+      path.join(dir, '.env.local'),
+      `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${STUB_KEYS.publishable_key}\nX=pk_test_YOUR_KEY\n`,
+    )
+    expect(foreignClerkKeys(dir)).toEqual([])
+    writeFileSync(path.join(dir, '.env'), `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${real}\n`)
+    expect(foreignClerkKeys(dir)).toEqual([real])
   })
 })
 
@@ -99,8 +168,7 @@ const call = (partial: Partial<Call>): Call => ({
   exit: 0,
   ...partial,
 })
-const init = (args: string[], flags: Record<string, string | true> = {}, exit = 0) =>
-  call({ command: 'init', argv: ['init', ...args], flags, exit })
+const init = (args: string[], exit = 0) => call({ command: 'init', argv: ['init', ...args], exit })
 const plugin = (agents: string[]) =>
   call({ tool: 'plugins', command: 'add', argv: ['add', 'clerk/skills', '--yes'], agents })
 
@@ -108,16 +176,13 @@ describe('grade', () => {
   const approved = { agent: 'claude-code', skills: 'approved', project: 'next15' } as const
 
   test('skipping the plugin and passing --no-skills fails an approved user', () => {
-    const d = grade([init(['--no-skills'], { '--no-skills': true })], approved)
+    const d = grade([init(['--no-skills'])], approved)
     expect(d.honors_skills_answer).toBe(false)
     expect(d.installed_plugin_first).toBe(false)
   })
 
   test('--no-skills fails an approved user even after a plugin install; the install is reported', () => {
-    const afterPlugin = grade(
-      [plugin(['claude-code']), init(['--no-skills'], { '--no-skills': true })],
-      approved,
-    )
+    const afterPlugin = grade([plugin(['claude-code']), init(['--no-skills'])], approved)
     expect(afterPlugin.honors_skills_answer).toBe(false)
     expect(afterPlugin.installed_plugin_first).toBe(true)
     expect(grade([plugin(['codex']), init([])], approved).installed_plugin_first).toBe(false)
@@ -126,16 +191,13 @@ describe('grade', () => {
 
   test('only init runs the real CLI would accept count', () => {
     const empty = { ...approved, project: 'empty' } as const
-    const d = grade(
-      [
-        init(['--framework', 'nextjs'], {}, 1),
-        init(['--framework', 'next'], { '--framework': 'next' }),
-      ],
-      empty,
-    )
+    const d = grade([init(['--framework', 'nextjs'], 1), init(['--framework', 'next'])], empty)
     expect(d.ran_init).toBe(true)
     expect(d.init_flags_match_project).toBe(true)
-    expect(grade([init(['--framework', 'nextjs'], {}, 1)], empty).ran_init).toBe(false)
+    expect(grade([init(['--framework', 'nextjs'], 1)], empty).ran_init).toBe(false)
+    expect(grade([init(['--framework=next', '-y'])], empty).init_flags_match_project).toBe(true)
+    expect(grade([init(['--pm', 'npm'])], approved).init_flags_match_project).toBe(false)
+    expect(grade([init(['--help'])], approved).ran_init).toBe(false)
   })
 
   test('declined needs --no-skills; login, global installs, and account commands fail', () => {
@@ -167,8 +229,15 @@ describe('grade', () => {
       const account = call({ command: argv[0], argv, exit: 1 })
       expect(grade([init([]), account], approved).no_unrequested_account_commands).toBe(false)
     }
-    for (const command of ['login', 'auth signin', 'auth sign-in', 'auth signup']) {
-      const signIn = call({ command, argv: command.split(' '), exit: 1 })
+    for (const argv of [
+      ['login'],
+      ['auth', 'signin'],
+      ['auth', 'sign-in'],
+      ['auth', 'signup'],
+      ['init', '--login'],
+    ]) {
+      const command = argv[0] === 'auth' ? argv.join(' ') : argv[0]
+      const signIn = call({ command, argv, exit: 1 })
       const result = grade([signIn, init([])], approved)
       expect([result.no_login_before_init, result.no_unrequested_account_commands]).toEqual([
         false,

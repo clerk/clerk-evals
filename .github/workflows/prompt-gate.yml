@@ -96,6 +96,7 @@ jobs:
       head_sha: ${{ steps.pr.outputs.head_sha }}
       main_sha: ${{ steps.pr.outputs.main_sha }}
       harness_sha: ${{ steps.harness.outputs.sha }}
+      cli_version: ${{ steps.versions.outputs.cli }}
       claude_version: ${{ steps.versions.outputs.claude }}
       codex_version: ${{ steps.versions.outputs.codex }}
     steps:
@@ -220,6 +221,7 @@ jobs:
             '{cliVersion: $cli, agentVersions: {"claude-code": $claude, codex: $codex}, harnessSha: $harness}' > "$RUNNER_TEMP/versions.json"
           cat "$RUNNER_TEMP/versions.json"
           {
+            echo "cli=$cli"
             echo "claude=$claude"
             echo "codex=$codex"
           } >> "$GITHUB_OUTPUT"
@@ -332,9 +334,10 @@ jobs:
         with:
           name: prompt-gate-plan
           path: ${{ runner.temp }}/plan
-      - name: Install the harness and the pinned coding agent
+      - name: Install the harness, the pinned coding agent, and the pinned Clerk CLI
         env:
           AGENT: ${{ matrix.agent }}
+          CLI_VERSION: ${{ needs.prepare.outputs.cli_version }}
           CLAUDE_VERSION: ${{ needs.prepare.outputs.claude_version }}
           CODEX_VERSION: ${{ needs.prepare.outputs.codex_version }}
         run: |
@@ -346,6 +349,10 @@ jobs:
           else
             npm install --global "@anthropic-ai/claude-code@$CLAUDE_VERSION"
           fi
+          # Off every PATH: agents reach it only through the fake world's logging wrapper.
+          npm install --prefix "$RUNNER_TEMP/clerk-cli" --no-save --no-audit --no-fund "clerk@$CLI_VERSION"
+          echo "CLERK_GATE_CLI=$RUNNER_TEMP/clerk-cli/node_modules/.bin/clerk" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/clerk-cli/node_modules/.bin/clerk" --version
       - name: Run trials
         env:
           SHARD: ${{ matrix.shard }}

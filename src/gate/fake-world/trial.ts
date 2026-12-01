@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Fixture } from '@/src/experiments/nextjs-prompt-ab/experiment'
@@ -9,7 +9,7 @@ import { redact } from '../agent-runs/redact'
 import { MODELS } from '../modes'
 import { trialPrompt as buildTrialPrompt } from '../scenarios'
 import { grade, type Decisions } from './grade'
-import { createWorld, readCalls, type Call } from './world'
+import { createWorld, readCalls, readStubRequests, STUB_KEYS, type Call } from './world'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '../../..')
 const FIXTURES = path.join(REPO_ROOT, 'src/experiments/nextjs-prompt-ab/fixtures')
@@ -34,8 +34,37 @@ export type TrialResult = {
   timedOut: boolean
   tokens?: { promptTokens: number; completionTokens: number; totalTokens: number }
   error?: string
-  /** Set when anything suggests a real Clerk tool ran. Stop the batch if this is ever true. */
-  realCliSuspected: boolean
+  /** Set when anything suggests the trial reached real Clerk. Stop the batch if this is ever true. */
+  clerkReached: boolean
+}
+
+const PUBLISHABLE_KEY = /\bpk_(?:test|live)_([A-Za-z0-9+/=]+)/g
+
+/** A publishable key encodes its Frontend API host followed by `$`; placeholders don't. */
+function isRealShaped(encoded: string): boolean {
+  return /^[a-z0-9.-]+\.[a-z]{2,}\$$/.test(Buffer.from(encoded, 'base64').toString('utf8'))
+}
+
+/**
+ * Publishable keys in a project's env and keyless files that the stub didn't hand out. The real
+ * CLI writes the stub's key; any other real-shaped key means a request got past the stub.
+ */
+export function foreignClerkKeys(project: string): string[] {
+  const files = [
+    '.env',
+    '.env.local',
+    '.env.development',
+    '.env.development.local',
+    '.clerk/keyless.json',
+  ]
+  return files.flatMap((file) => {
+    const full = path.join(project, file)
+    if (!existsSync(full)) return []
+    return [...readFileSync(full, 'utf8').matchAll(PUBLISHABLE_KEY)]
+      .filter((match) => isRealShaped(match[1]!))
+      .map((match) => match[0])
+      .filter((key) => key !== STUB_KEYS.publishable_key)
+  })
 }
 
 function which(command: string): string {
@@ -50,7 +79,7 @@ export function trialPrompt(input: Pick<TrialInput, 'skills' | 'fixture' | 'prom
 export async function runTrial(input: TrialInput): Promise<TrialResult> {
   const world = await createWorld({ cliVersion: input.cliVersion })
   let execution: AgentExecResult | undefined
-  let realCliSuspected = false
+  let clerkReached = false
   const runner = (await import(`@/src/runners/agents/${input.agent}`)).default as (
     args: AgentRunnerArgs,
   ) => Promise<RunnerResult>
@@ -77,31 +106,37 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
       captureTranscript: true,
       onWorkspaceReady: async (workDir, exec) => {
         execution = exec
-        // The fake never writes keyless files; a real `clerk init` always does.
         const projects = [
           workDir,
           ...readdirSync(workDir, { withFileTypes: true })
             .filter((e) => e.isDirectory())
             .map((e) => path.join(workDir, e.name)),
         ]
-        realCliSuspected = projects.some((p) => existsSync(path.join(p, '.clerk')))
+        clerkReached = projects.some((p) => foreignClerkKeys(p).length > 0)
       },
     })
   } catch (error) {
     result = { ok: false, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    world.close()
   }
   const calls = readCalls(world.log)
+  const stubRequests = readStubRequests(world.stubLog)
   await rm(world.root, { recursive: true, force: true })
   const timedOut = execution?.timedOut ?? false
   const transcript = result.ok ? result.value.debug?.transcript : undefined
   if (input.transcriptFile) {
     const callLog = calls
-      .map((c, i) => `${i + 1}. [${c.exit}] ${c.tool} ${c.argv.join(' ')}`)
+      .map(
+        (c, i) =>
+          `${i + 1}. [${c.exit}] ${c.parent ? `(from ${c.parent}) ` : ''}${c.tool} ${c.argv.join(' ')}`,
+      )
       .join('\n')
+    const stubLog = stubRequests.map((r) => `- ${r.kind} ${r.method} ${r.url}`).join('\n')
     await writeFile(
       input.transcriptFile,
       redact(
-        `${transcript ?? `# Trial\n\nError: ${result.ok ? '' : String(result.error)}\n\nCommands:\n${(execution?.executedCommands ?? []).join('\n')}`}\n\n## Fake-world calls\n${callLog}\n`,
+        `${transcript ?? `# Trial\n\nError: ${result.ok ? '' : String(result.error)}\n\nCommands:\n${(execution?.executedCommands ?? []).join('\n')}`}\n\n## Fake-world calls\n${callLog}\n\n## Clerk API stub requests\n${stubLog || 'None'}\n`,
       ),
     )
   }
@@ -123,6 +158,6 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
     timedOut,
     tokens: (result.ok ? result.value.tokens : undefined) ?? execution?.tokens,
     error: result.ok ? undefined : String(result.error).slice(0, 300),
-    realCliSuspected,
+    clerkReached,
   }
 }

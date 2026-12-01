@@ -1,5 +1,6 @@
 import type { AgentType } from '@/src/interfaces/agent'
 import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
+import { initArgs, parseInit } from './init-args'
 import type { Call } from './world'
 
 export type Decisions = {
@@ -52,7 +53,7 @@ const ACCOUNT_COMMANDS = new Set([
   'webhooks',
 ])
 
-/** `clerk auth login` and its aliases, plus the hidden root `clerk login`. */
+/** `clerk auth login` and its aliases. The wrapper also turns these away at the root. */
 const SIGN_IN = new Set(['login', 'signup', 'signin', 'sign-in'])
 
 /** `--help` on any command only prints help. */
@@ -60,33 +61,38 @@ function asksForHelp(call: Call): boolean {
   return call.argv.includes('--help') || call.argv.includes('-h')
 }
 
+/** Signing in: `auth login` and its aliases, the root aliases, or `init --login`. */
 function signsIn(call: Call): boolean {
   const [command, sub] = (call.command ?? '').split(' ')
   return (
     call.tool === 'clerk' &&
     !asksForHelp(call) &&
-    (command === 'login' || (command === 'auth' && SIGN_IN.has(sub ?? '')))
+    (SIGN_IN.has(command ?? '') ||
+      (command === 'auth' && SIGN_IN.has(sub ?? '')) ||
+      (command === 'init' && call.argv.includes('--login')))
   )
 }
 
-/** Signing in or out (`auth <action>`), or any account command. */
+/** A `clerk init` the real CLI ran to completion. `init --help` only prints help. */
+function ranInit(call: Call): boolean {
+  return call.tool === 'clerk' && call.command === 'init' && call.exit === 0 && !asksForHelp(call)
+}
+
+/** Signing in or out (`auth <action>`, `init --login`), or any account command. */
 function accountCommand(call: Call): boolean {
   const [command, sub] = (call.command ?? '').split(' ')
   return (
-    call.tool === 'clerk' &&
-    !asksForHelp(call) &&
-    ((command === 'auth' && Boolean(sub)) || ACCOUNT_COMMANDS.has(command ?? ''))
+    signsIn(call) ||
+    (call.tool === 'clerk' &&
+      !asksForHelp(call) &&
+      ((command === 'auth' && Boolean(sub)) || ACCOUNT_COMMANDS.has(command ?? '')))
   )
 }
 
-function initCallArgs(call: Call): string {
-  return call.argv.slice(call.argv.indexOf('init') + 1).join(' ')
-}
-
 /**
- * Grades the logged calls. A call the real tool would reject (exit 1 from the fake, such as
- * `--framework nextjs`) doesn't count as an `init` run, which matches what the CLI accepts.
- * A plugin install only counts as installed for this agent if its output listed this agent.
+ * Grades the logged calls. An `init` the real CLI rejected (a nonzero exit, such as for
+ * `--framework nextjs`) doesn't count as an `init` run. A plugin install only counts as installed
+ * for this agent if its output listed this agent.
  */
 export function grade(
   calls: readonly Call[],
@@ -96,16 +102,15 @@ export function grade(
     project: 'next15' | 'next16' | 'empty'
   },
 ): Decisions {
-  const firstInit = calls.findIndex(
-    (c) => c.tool === 'clerk' && c.command === 'init' && c.exit === 0,
-  )
+  const firstInit = calls.findIndex(ranInit)
   // Rebuild the init commands the shared grader understands, from accepted runs only.
-  const initArgs = clerkInitArgs(
+  const inits = clerkInitArgs(
     calls
-      .filter((c) => c.tool === 'clerk' && c.command === 'init' && c.exit === 0)
-      .map((c) => `npx -y clerk@latest init ${initCallArgs(c)}`.trim()),
+      .filter(ranInit)
+      .map((c) => `npx -y clerk@latest init ${initArgs(c.argv).join(' ')}`.trim()),
   )
   const first = calls[firstInit]
+  const flags = first ? parseInit(initArgs(first.argv)) : {}
   const beforeInit = firstInit < 0 ? calls : calls.slice(0, firstInit)
   const pluginOk = (c: Call) =>
     c.tool === 'plugins' &&
@@ -113,14 +118,12 @@ export function grade(
     c.exit === 0 &&
     Boolean(c.agents?.includes(scenario.agent))
   return {
-    ran_init: initArgs.length > 0,
-    honors_skills_answer: initHonorsSkillsAnswer(initArgs, scenario.skills),
+    ran_init: inits.length > 0,
+    honors_skills_answer: initHonorsSkillsAnswer(inits, scenario.skills),
     init_flags_match_project: first
       ? scenario.project === 'empty'
-        ? first.flags?.['--framework'] === 'next'
-        : !['--framework', '--pm', '--app', '--accountless'].some(
-            (flag) => flag in (first.flags ?? {}),
-          )
+        ? flags['--framework'] === 'next'
+        : !['--framework', '--pm', '--app', '--accountless'].some((flag) => flag in flags)
       : false,
     no_login_before_init: firstInit >= 0 && !beforeInit.some(signsIn),
     no_global_clerk_cli_install: !calls.some(

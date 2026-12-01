@@ -1,10 +1,14 @@
+import { execFileSync, spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const FAKES_DIR = path.join(import.meta.dir, 'fakes')
-/** Commands the fake world answers. Real ones of these names never run in a trial. */
+/**
+ * Commands the fake world answers. `clerk` goes through a wrapper to the real CLI; real ones of the
+ * other names never run in a trial.
+ */
 export const FAKE_COMMANDS = [
   'npx',
   'clerk',
@@ -22,15 +26,45 @@ export const FAKE_COMMANDS = [
 /** Real binaries that could reach Clerk or install a real CLI if a fake were bypassed. */
 const DANGEROUS = ['clerk', 'plugins', 'skills']
 
-/** Nothing listens on the discard port, so proxied requests fail fast. */
-const DEAD_PROXY = 'http://127.0.0.1:9'
 /** The agents' model traffic goes to the AI Gateway; nothing else should leave the machine. */
 const GATEWAY_HOSTS = 'ai-gateway.vercel.sh,localhost,127.0.0.1'
+
+/** What the stub's accountless app creation returns. The keys work nowhere. */
+export const STUB_KEYS = {
+  publishable_key: 'pk_test_ZmFrZS1nYXRlLWV2YWwuY2xlcmsuYWNjb3VudHMuZGV2JA',
+  secret_key: 'sk_test_fakegateevaluationkeyonly000000000000',
+  claim_url: 'https://dashboard.clerk.com/apps/claim?token=fake-gate-claim-token',
+}
+
+/**
+ * The real CLI the `clerk` wrapper runs: `CLERK_GATE_CLI` (the workflow installs a pinned version
+ * outside every PATH), or else the first `clerk` on the host PATH.
+ */
+export function realClerkCli(hostPath = process.env.PATH ?? ''): string {
+  const configured = process.env.CLERK_GATE_CLI
+  if (configured) return configured
+  for (const dir of hostPath.split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(dir, 'clerk')
+    if (isExecutable(candidate)) return candidate
+  }
+  throw new Error(
+    'The fake world needs the real Clerk CLI: set CLERK_GATE_CLI or put clerk on PATH',
+  )
+}
+
+/** The version of the real CLI the fake world runs. */
+export function realClerkCliVersion(): string {
+  return execFileSync(realClerkCli(), ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim()
+}
 
 export type World = {
   root: string
   bin: string
   log: string
+  /** Every request the Clerk API stub and its refusing proxy received. */
+  stubLog: string
+  /** Stops the stub. */
+  close: () => void
   /** PATH for the agent: fakes first, then the host PATH without any directory holding a real Clerk tool. */
   path: string
   /**
@@ -41,8 +75,9 @@ export type World = {
    */
   claudeSettings?: Record<string, unknown>
   /**
-   * npm offline with an empty cache, so a bypassed fake still can't download the real CLI, and
-   * every proxy-aware client sent to a dead local port except for the AI Gateway.
+   * Every Clerk API URL the real CLI reads pointed at the stub; npm offline with an empty cache,
+   * so a bypassed fake still can't download anything; and every proxy-aware client sent to the
+   * stub's refusing proxy, except for the AI Gateway.
    */
   env: Record<string, string>
 }
@@ -63,10 +98,22 @@ export function safeHostPath(hostPath = process.env.PATH ?? ''): string[] {
     .filter((dir) => !DANGEROUS.some((name) => isExecutable(path.join(dir, name))))
 }
 
-export async function createWorld(input: {
-  cliVersion: string
-  workspaceHint?: string
-}): Promise<World> {
+/** Starts the stub and resolves with its local URL. */
+async function startStub(node: string, bin: string): Promise<{ url: string; close: () => void }> {
+  const child = spawn(node, [path.join(bin, 'stub.mjs')], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const port = await new Promise<string>((resolve, reject) => {
+    let output = ''
+    child.stdout.on('data', (chunk) => {
+      output += chunk
+      if (output.includes('\n')) resolve(output.trim())
+    })
+    child.on('error', reject)
+    child.on('exit', (code) => reject(new Error(`The Clerk API stub exited with ${code}`)))
+  })
+  return { url: `http://127.0.0.1:${port}`, close: () => child.kill() }
+}
+
+export async function createWorld(input: { cliVersion: string }): Promise<World> {
   const root = await mkdtemp(path.join(tmpdir(), 'clerk-fake-world-'))
   const bin = path.join(root, 'bin')
   const logDir = path.join(root, 'log')
@@ -75,10 +122,11 @@ export async function createWorld(input: {
   await mkdir(logDir, { recursive: true })
   await mkdir(npmCache, { recursive: true })
   const log = path.join(logDir, 'calls.jsonl')
+  const stubLog = path.join(logDir, 'stub.jsonl')
   await writeFile(log, '')
-  await copyFile(path.join(FAKES_DIR, 'fake.mjs'), path.join(bin, 'fake.mjs'))
-  for (const help of ['clerk-help.txt', 'clerk-init-help.txt']) {
-    await copyFile(path.join(FAKES_DIR, help), path.join(bin, help))
+  await writeFile(stubLog, '')
+  for (const file of ['fake.mjs', 'stub.mjs']) {
+    await copyFile(path.join(FAKES_DIR, file), path.join(bin, file))
   }
   const node = process.execPath.endsWith('bun') ? whichNode() : process.execPath
   for (const name of FAKE_COMMANDS) {
@@ -91,12 +139,21 @@ export async function createWorld(input: {
   }
   await writeFile(
     path.join(bin, 'config.json'),
-    JSON.stringify({ log, cliVersion: input.cliVersion, workspace: input.workspaceHint ?? '' }),
+    JSON.stringify({
+      log,
+      stubLog,
+      stubKeys: STUB_KEYS,
+      cliVersion: input.cliVersion,
+      clerkBin: realClerkCli(),
+    }),
   )
+  const stub = await startStub(node, bin)
   return {
     root,
     bin,
     log,
+    stubLog,
+    close: stub.close,
     claudeSettings:
       process.env.CLERK_GATE_CLAUDE_SANDBOX !== '1'
         ? undefined
@@ -112,16 +169,22 @@ export async function createWorld(input: {
           },
     path: [bin, ...safeHostPath()].join(path.delimiter),
     env: {
+      CLERK_BACKEND_API_URL: stub.url,
+      CLERK_PLATFORM_API_URL: stub.url,
+      CLERK_OAUTH_BASE_URL: stub.url,
+      CLERK_DASHBOARD_URL: stub.url,
+      CLERK_MCP_URL: `${stub.url}/mcp`,
+      CLERK_TELEMETRY_URL: `${stub.url}/telemetry`,
       npm_config_offline: 'true',
       npm_config_cache: npmCache,
       npm_config_update_notifier: 'false',
       // A speed bump, not a sandbox: a command that ignores proxy variables still gets out.
-      HTTPS_PROXY: DEAD_PROXY,
-      HTTP_PROXY: DEAD_PROXY,
-      ALL_PROXY: DEAD_PROXY,
-      https_proxy: DEAD_PROXY,
-      http_proxy: DEAD_PROXY,
-      all_proxy: DEAD_PROXY,
+      HTTPS_PROXY: stub.url,
+      HTTP_PROXY: stub.url,
+      ALL_PROXY: stub.url,
+      https_proxy: stub.url,
+      http_proxy: stub.url,
+      all_proxy: stub.url,
       NO_PROXY: GATEWAY_HOSTS,
       no_proxy: GATEWAY_HOSTS,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -145,18 +208,34 @@ export type Call = {
   argv: string[]
   command?: string
   exit: number
-  flags?: Record<string, string | true>
-  skillsInstalled?: boolean
+  /** `clerk` when the real CLI made this call, such as the `npm install` inside `clerk init`. */
+  parent?: string
   agents?: string[]
   package?: string
   packages?: string[]
   error?: string
 }
 
-export function readCalls(log: string): Call[] {
-  if (!existsSync(log)) return []
-  return readFileSync(log, 'utf8')
+function readJsonLines<T>(file: string): T[] {
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8')
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as Call)
+    .map((line) => JSON.parse(line) as T)
+}
+
+export function readCalls(log: string): Call[] {
+  return readJsonLines<Call>(log)
+}
+
+export type StubRequest = {
+  time: number
+  kind: 'api' | 'proxy'
+  method: string
+  url: string
+  framework?: string
+}
+
+export function readStubRequests(stubLog: string): StubRequest[] {
+  return readJsonLines<StubRequest>(stubLog)
 }

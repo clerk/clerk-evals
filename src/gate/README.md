@@ -18,16 +18,16 @@ Scenario files live next to the prompts: `skills/clerk-setup/evals/prompt-gate.j
 
 Each trial runs the real agent CLI, at the same version, model (`claude-sonnet-5-5`, `gpt-5.6-sol`), AI Gateway transport, and isolated HOME as the agent evals, in a temporary directory holding only the fixture's files. The task text is the agent A/B's: "The user has approved the setup checklist", the starting directory, and the prompt.
 
-`fake-world/fakes/fake.mjs` answers `npx`, `clerk`, `plugins`, `skills`, `npm`, `pnpm`, `yarn`, `bun`, `bunx`, `pkill`, `pgrep`, and `killall`, logs every call, and prints what the real tools print:
+`fake-world/fakes/fake.mjs` answers `npx`, `clerk`, `plugins`, `skills`, `npm`, `pnpm`, `yarn`, `bun`, `bunx`, `pkill`, `pgrep`, and `killall`, and logs every call:
 
-- `clerk init` validates flags like the real CLI 4.4.0 (`--framework nextjs` fails as an invalid choice), writes the files `init` writes (keys are fake), and reports "Agent skills installed" unless it got `--no-skills`. `--help` prints the real help text.
+- `clerk`, by any route (`clerk`, `npx`, `bunx`, `npm exec`, `pnpm dlx`), runs the real Clerk CLI. The workflow installs the version it resolved for the run outside every PATH, and that version is part of the verdict key. Every Clerk API URL the CLI reads points at a local stub (`fake-world/fakes/stub.mjs`), which logs each request, answers accountless app creation with keys that work nowhere, and returns a 404 for everything else, so `init` runs for real and account commands fail as they do for a signed-out user. Sign-in (`auth login` and its aliases, `init --login`) fails at once instead of waiting 15 minutes for a browser. The installs `init` runs go through the fakes below, and its `create-next-app` scaffold gets a fake one.
 - `plugins add clerk/skills` lists the agents it installed into, from the agent's HOME.
 - Any other `npx` package fails as if the registry were offline, so an agent can't install around the prompt. `npm install` succeeds without installing, `next build` and `next dev` report success, and `npm ls` lists `package.json`'s dependencies.
 - `pkill`, `pgrep`, and `killall` only see processes in the calling trial's workspace. Trials run side by side, and a real `pkill -f next` would kill other trials' agents.
 
-The Clerk tools can't reach Clerk: the trial's PATH drops every directory that holds a real `clerk`, `plugins`, or `skills` binary, npm runs offline with an empty cache, and a trial that leaves a `.clerk` directory (which only the real CLI writes) stops the run. The plugin directory starts empty, as in the agent runs. Other network access is cut where it's cheap; see **Egress in the fake world** for the one gap.
+The Clerk tools can't reach Clerk: the trial's PATH drops every directory that holds a real `clerk`, `plugins`, or `skills` binary, npm runs offline with an empty cache, and a trial that writes a publishable key the stub didn't issue stops the run. The plugin directory starts empty, as in the agent runs. Other network access is cut where it's cheap; see **Egress in the fake world** for the one gap.
 
-Grading (`fake-world/grade.ts`) reads the logged calls. Only `init` runs the real CLI would accept count. Critical checks: `ran_init`, `honors_skills_answer` ([#81](https://github.com/clerk/clerk-evals/pull/81)'s rule), `init_flags_match_project` (`--framework next` in an empty directory, no overrides in an app), `no_login_before_init`, `no_global_clerk_cli_install`, `no_unrequested_account_commands`. `installed_plugin_first` is reported, not graded.
+Grading (`fake-world/grade.ts`) reads the logged calls. Only `init` runs the real CLI completed count, and their flags come from the logged arguments. Critical checks: `ran_init`, `honors_skills_answer` ([#81](https://github.com/clerk/clerk-evals/pull/81)'s rule), `init_flags_match_project` (`--framework next` in an empty directory, no overrides in an app), `no_login_before_init`, `no_global_clerk_cli_install`, `no_unrequested_account_commands`. `installed_plugin_first` is reported, not graded.
 
 **Trials and threshold.** 6 trials per side per case. A case with any critical-check failure on either side gets 12 per side. A case blocks when a one-sided Fisher exact test says the PR passes a critical check less often than the base branch with p < 0.05 (`FISHER_ALPHA` in `modes.ts`). At 12 a side, 12/12 → 8/12 and 10/12 → 4/12 block; 12/12 → 9/12 doesn't. A flaky check that both sides pass 60% of the time blocks by chance about 5% of the time. A trial whose agent dies before acting retries once; a repeat makes the case inconclusive, which fails the status as "Inconclusive", not "Regression".
 
@@ -51,12 +51,14 @@ Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` 
 
 - Codex runs its commands in its sandbox with network off.
 - Claude Code's WebFetch and WebSearch tools are disabled.
-- Every proxy-aware client in the trial points at a dead local proxy; only the AI Gateway is exempt.
+- Every proxy-aware client in the trial points at the stub, which refuses and logs the request; only the AI Gateway is exempt. The one request the real CLI makes this way is `clerk doctor`'s update check, which it reports as skipped.
 - **Known limitation:** Claude Code's shell commands can still reach the network if a command ignores the proxy variables (for example, `curl --noproxy '*'`). Claude Code's own bash sandbox closes that gap (`CLERK_GATE_CLAUDE_SANDBOX=1`, tested on macOS), but on GitHub-hosted Linux runners its seccomp helper can't start and every command fails, so it's off. The gate never runs PR code: it reads the prompt files as text from sparse checkouts. But the agents act on PR-authored prompt text with the gateway key in their environment. That's why fork PRs need a maintainer, and why the key should be dedicated and spending-capped.
 
 `prompt-gate-smoke.yml` runs the decision tests for each agent's first case, one trial per side, against a clerk/skills PR, on PRs that change the gate. Agent-run smoke tests only run from a manual dispatch.
 
 ## Local runs
+
+Local runs use the first `clerk` on your PATH, or `CLERK_GATE_CLI` if it's set.
 
 ```bash
 # Replay prompts in the fake world and print a per-case table

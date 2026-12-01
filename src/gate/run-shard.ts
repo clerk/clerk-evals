@@ -4,6 +4,7 @@ import path from 'node:path'
 import { attemptLiveTrial, type Attempt } from './agent-runs/live-trial'
 import { redact } from './agent-runs/redact'
 import { runTrial } from './fake-world/trial'
+import { realClerkCliVersion } from './fake-world/world'
 import type { Mode } from './modes'
 import type { Shard, TrialResult, Versions } from './plan'
 import type { PromptVariant } from './prompts'
@@ -30,9 +31,9 @@ async function attemptDecisionTrial(
     cliVersion,
     transcriptFile,
   })
-  if (result.realCliSuspected) {
+  if (result.clerkReached) {
     // Never retry or count a trial that may have reached Clerk.
-    throw new Error('A real Clerk CLI may have run in the fake world; stopping.')
+    throw new Error('A trial wrote a Clerk key the stub did not issue; stopping.')
   }
   const transcript = await readFile(transcriptFile, 'utf8').catch(() => '')
   return result.status === 'completed'
@@ -62,8 +63,8 @@ export async function runShard(input: {
     process.env.VERCEL_AI_GATEWAY_API_KEY ?? '',
     process.env.AI_GATEWAY_API_KEY ?? '',
   ]
-  // The fake world answers `clerk --version` itself, so only live runs need the real version check.
-  const cliAtStart = mode.name === 'agent-runs' ? currentCliVersion() : versions.cliVersion
+  // Live runs use clerk@latest; the fake world runs the CLI the workflow installed.
+  const cliAtStart = mode.name === 'agent-runs' ? currentCliVersion() : realClerkCliVersion()
   const cell = {
     variant: shard.variant,
     scenario: shard.scenario,
@@ -85,7 +86,7 @@ export async function runShard(input: {
         cliVersion: cliAtStart,
       }
       if (cliAtStart !== versions.cliVersion) {
-        const error = `clerk@latest is ${cliAtStart}, but the run planned ${versions.cliVersion}`
+        const error = `The Clerk CLI is ${cliAtStart}, but the run planned ${versions.cliVersion}`
         return { ...base, status: 'inconclusive', error, attempts: 0, durationMs: 0 }
       }
       const started = Date.now()
