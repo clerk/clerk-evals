@@ -210,7 +210,7 @@ const PASSTHROUGH_ENV_NAMES = ['LANG', 'LC_ALL', 'NO_COLOR', 'SSL_CERT_FILE', 'T
 // Tags the accountless apps `clerk init` creates during evals so Data can exclude them
 // from onboarding metrics and Platform can clean them up. CLI versions that predate
 // the variable ignore it.
-export const EVAL_ACCOUNTLESS_SOURCE = 'cli-eval'
+export const EVAL_ACCOUNTLESS_SOURCE = 'clerk-eval'
 
 export function buildVerificationEnvironment(
   envPath: string,

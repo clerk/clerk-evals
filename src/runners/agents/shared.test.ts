@@ -130,10 +130,10 @@ describe('agent home isolation', () => {
   )
 
   test('lets the host override the accountless source', () => {
-    setEnv('CLERK_ACCOUNTLESS_SOURCE', 'cli-eval-ci')
+    setEnv('CLERK_ACCOUNTLESS_SOURCE', 'clerk-eval-ci')
     const env = buildAgentEnvironment('codex', '/bin', '/tmp/agent-home', 'gateway-secret')
 
-    expect(env.CLERK_ACCOUNTLESS_SOURCE).toBe('cli-eval-ci')
+    expect(env.CLERK_ACCOUNTLESS_SOURCE).toBe('clerk-eval-ci')
   })
 
   test('does not forward host agent config locations', () => {
