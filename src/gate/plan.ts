@@ -1,5 +1,7 @@
 import type { Fixture } from '@/src/experiments/nextjs-prompt-ab/experiment'
 import type { AgentType } from '@/src/interfaces/agent'
+import { criticalFor } from './fake-world/grade'
+import type { StartState } from './fake-world/start-state'
 import type { Mode } from './modes'
 import { sha256, type PromptVariant } from './prompts'
 import type { ScenarioFile } from './scenarios'
@@ -13,6 +15,18 @@ export type Cell = {
   agent: AgentType
   fixture: Fixture
   skills: 'approved' | 'declined'
+  /** Set only for a start state other than `none`, so `none` cells keep their keys. */
+  start?: Exclude<StartState, 'none'>
+}
+
+/** The critical checks for a cell: the mode's, plus its start state's in the decision tests. */
+export function criticalChecksFor(mode: Mode, cell: Pick<Cell, 'start'>): readonly string[] {
+  return mode.name === 'decisions' ? criticalFor(cell.start) : mode.criticalChecks
+}
+
+/** A cell's start state as a key field, absent for `none` so existing keys don't change. */
+function startField(cell: Pick<Cell, 'start'>): { start?: string } {
+  return cell.start ? { start: cell.start } : {}
 }
 
 /** One matrix job: some trials of one side of one cell. */
@@ -64,6 +78,7 @@ export function planCells(
         agent,
         fixture: scenario.project,
         skills: scenario.skills,
+        ...(scenario.start && scenario.start !== 'none' ? { start: scenario.start } : {}),
       })),
     ),
   )
@@ -95,6 +110,7 @@ export function baselineKey(
       agent: cell.agent,
       fixture: cell.fixture,
       skills: cell.skills,
+      ...startField(cell),
       agentVersion: versions.agentVersions[cell.agent],
       model: versions.models[cell.agent],
       cliVersion: versions.cliVersion,
@@ -115,6 +131,7 @@ export function nightlyKey(mode: Mode, cell: Cell, promptPath: string): string {
       agent: cell.agent,
       fixture: cell.fixture,
       skills: cell.skills,
+      ...startField(cell),
     }),
   ).slice(0, 32)
 }
@@ -199,7 +216,7 @@ export function cellsToExtend(
     const trials = resultsFor(results, cell)
     if (trials.some((trial) => trial.status === 'inconclusive')) return false
     return trials.some((trial) =>
-      mode.criticalChecks.some((check) => trial.checks?.[check] !== true),
+      criticalChecksFor(mode, cell).some((check) => trial.checks?.[check] !== true),
     )
   })
 }

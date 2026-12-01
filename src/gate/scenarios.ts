@@ -2,6 +2,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { stripSkillFrontmatter } from '@/src/eval-prompt'
 import { fixtureContext, type Fixture } from '@/src/experiments/nextjs-prompt-ab/experiment'
+import { START_STATES } from './fake-world/start-state'
 
 /**
  * Scenario files live next to the prompts they test, in each prompt's repository. They say
@@ -19,6 +20,11 @@ const scenarioSchema = z.object({
   skills: z.enum(['approved', 'declined']),
   project: z.enum(['next15', 'next16', 'empty']),
   agents: z.array(z.enum(['claude-code', 'codex'])).default(['claude-code', 'codex']),
+  /**
+   * What the agent has before the session (decision tests only): nothing, the Clerk plugin, or
+   * only a Clerk MCP server. See `fake-world/start-state.ts`.
+   */
+  start: z.enum(START_STATES).optional(),
   note: z.string().optional(),
 })
 
@@ -77,6 +83,62 @@ export function mergeScenarioFiles(
     (base) => !head.suites.some((suite) => suite.prompt === base.prompt) && promptExists(base),
   )
   return { suites: [...suites, ...dropped] }
+}
+
+/**
+ * Start-state cases the harness adds to every suite in the decision tests, so callers' scenario
+ * files don't have to list them. Per PR, only Claude Code with a Clerk MCP server and no plugin:
+ * the one case where prompt wording moved the result (clerk/clerk-evals#84: 2/15 vs 11/15 runs
+ * installed the plugin). Nightly runs the full matrix of both start states, both agents, and
+ * every project.
+ */
+const PER_PR_START_SCENARIOS: Scenario[] = [
+  {
+    id: 'mcp-only-approved-empty',
+    skills: 'approved',
+    project: 'empty',
+    start: 'mcp-only',
+    agents: ['claude-code'],
+  },
+]
+
+const NIGHTLY_START_SCENARIOS: Scenario[] = (['mcp-only', 'plugin'] as const).flatMap((start) =>
+  (['next15', 'next16', 'empty'] as const).map((project) => ({
+    id: `${start}-approved-${project}`,
+    skills: 'approved' as const,
+    project,
+    start,
+    agents: ['claude-code' as const, 'codex' as const],
+  })),
+)
+
+/**
+ * The cases a run plans. Decision tests get the start-state cases for their scope (none for
+ * smoke runs); a scenario file's own case with the same id wins. Agent runs create real apps and
+ * can't set a start state, so they drop any case that has one.
+ */
+export function withStartStates(
+  file: ScenarioFile,
+  mode: 'decisions' | 'agent-runs',
+  scope: 'full' | 'smoke' | 'nightly',
+): ScenarioFile {
+  const extra =
+    mode !== 'decisions'
+      ? []
+      : scope === 'nightly'
+        ? NIGHTLY_START_SCENARIOS
+        : scope === 'full'
+          ? PER_PR_START_SCENARIOS
+          : []
+  return {
+    suites: file.suites.map((suite) => {
+      const own = suite.scenarios.filter(
+        (scenario) => mode === 'decisions' || (scenario.start ?? 'none') === 'none',
+      )
+      const ids = new Set(own.map((scenario) => scenario.id))
+      return { ...suite, scenarios: [...own, ...extra.filter((scenario) => !ids.has(scenario.id))] }
+    }),
+  }
 }
 
 /** The repository-relative path of a suite's prompt file. */

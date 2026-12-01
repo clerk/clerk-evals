@@ -35,6 +35,7 @@ import { runShard } from './run-shard'
 import {
   mergeScenarioFiles,
   parseScenarioFile,
+  withStartStates,
   SCENARIO_FILES,
   suitePromptPath,
   type PromptRepo,
@@ -187,10 +188,15 @@ async function prepare(): Promise<void> {
   }
   const headScenarios = parseScenarioFile(scenarioText)
   const mainScenarios = mainScenarioText ? parseScenarioFile(mainScenarioText) : undefined
-  const scenarios = mergeScenarioFiles(
-    headScenarios,
-    mainScenarios,
-    (suite) => readOptional(headDir, suitePromptPath(SCENARIO_FILES[repo], suite)) !== undefined,
+  // Start-state cases come from the harness, so callers' scenario files don't list them.
+  const scenarios = withStartStates(
+    mergeScenarioFiles(
+      headScenarios,
+      mainScenarios,
+      (suite) => readOptional(headDir, suitePromptPath(SCENARIO_FILES[repo], suite)) !== undefined,
+    ),
+    mode.name,
+    scope,
   )
   const sharedChanged =
     repo === 'docs' &&
@@ -307,6 +313,7 @@ async function runShardCommand(): Promise<void> {
     outDir: out,
     claimsDir: values['claims-dir'] ? path.resolve(values['claims-dir']) : undefined,
     runUrl: currentRunUrl(),
+    append: plan.scenarios.suites[variant.suite]?.append,
   })
   await mkdir(path.join(out, 'results'), { recursive: true })
   await writeFile(path.join(out, 'results', `${shard.id}.json`), JSON.stringify(results, null, 2))
