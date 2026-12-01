@@ -399,7 +399,7 @@ function plugins(args, meta = { via: 'plugins' }) {
     }
     writeFileSync(state, JSON.stringify(agents))
     out(
-      `Installing plugin from clerk/skills...\n✓ Installed plugin "clerk" (skills + MCP server) for: ${agents.map((a) => AGENT_LABEL[a]).join(', ')}\nRestart or reload your agent to load the Clerk MCP server.`,
+      `Installing plugin from clerk/skills...\n✓ Installed plugin "clerk" (skills + MCP server) for: ${agents.map((a) => AGENT_LABEL[a]).join(', ')}\nDone. Restart your agent tools to load the plugins.`,
     )
     exit({ ...entry, command: 'add', source, agents }, 0)
   }
