@@ -207,6 +207,11 @@ export type AgentWorkspaceGradingResult = {
 
 const PASSTHROUGH_ENV_NAMES = ['LANG', 'LC_ALL', 'NO_COLOR', 'SSL_CERT_FILE', 'TERM', 'TMPDIR']
 
+// Tags the accountless apps `clerk init` creates during evals so Data can exclude them
+// from onboarding metrics and Platform can clean them up. CLI versions that predate
+// the variable ignore it.
+export const EVAL_ACCOUNTLESS_SOURCE = 'cli-eval'
+
 export function buildVerificationEnvironment(
   envPath: string,
   workDir: string,
@@ -387,6 +392,8 @@ export function buildAgentEnvironment(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     BUN_INSTALL_CACHE_DIR: path.join(AGENT_PACKAGE_CACHE_DIR, 'bun'),
+    CLERK_ACCOUNTLESS_SOURCE:
+      process.env.CLERK_ACCOUNTLESS_SOURCE?.trim() || EVAL_ACCOUNTLESS_SOURCE,
     HOME: homeDir,
     PATH: envPath,
     npm_config_cache: path.join(AGENT_PACKAGE_CACHE_DIR, 'npm'),

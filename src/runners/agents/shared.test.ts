@@ -5,6 +5,7 @@ import {
   AGENT_PACKAGE_CACHE_DIR,
   buildAgentPrompt,
   buildAgentEnvironment,
+  EVAL_ACCOUNTLESS_SOURCE,
   buildAgentTranscript,
   buildVerificationEnvironment,
   cleanupTempWorkDir,
@@ -116,6 +117,23 @@ describe('agent home isolation', () => {
     expect(first.BUN_INSTALL_CACHE_DIR).toBe(path.join(AGENT_PACKAGE_CACHE_DIR, 'bun'))
     expect(second.npm_config_cache).toBe(first.npm_config_cache)
     expect(second.BUN_INSTALL_CACHE_DIR).toBe(first.BUN_INSTALL_CACHE_DIR)
+  })
+
+  test.each(['claude-code', 'codex'] as const)(
+    'tags accountless apps from %s as eval apps',
+    (agentType) => {
+      setEnv('CLERK_ACCOUNTLESS_SOURCE', undefined)
+      const env = buildAgentEnvironment(agentType, '/bin', '/tmp/agent-home', 'gateway-secret')
+
+      expect(env.CLERK_ACCOUNTLESS_SOURCE).toBe(EVAL_ACCOUNTLESS_SOURCE)
+    },
+  )
+
+  test('lets the host override the accountless source', () => {
+    setEnv('CLERK_ACCOUNTLESS_SOURCE', 'cli-eval-ci')
+    const env = buildAgentEnvironment('codex', '/bin', '/tmp/agent-home', 'gateway-secret')
+
+    expect(env.CLERK_ACCOUNTLESS_SOURCE).toBe('cli-eval-ci')
   })
 
   test('does not forward host agent config locations', () => {
