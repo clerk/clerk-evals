@@ -177,9 +177,11 @@ describe('grade', () => {
     }
     const signOut = call({ command: 'auth signout', argv: ['auth', 'signout'], exit: 1 })
     expect(grade([init([]), signOut], approved).no_unrequested_account_commands).toBe(false)
-    const readOnly = ['doctor', 'whoami', 'help'].map((command) =>
-      call({ command, argv: [command], exit: 0 }),
-    )
+    const readOnly = [
+      ...['doctor', 'whoami', 'help'].map((command) => call({ command, argv: [command], exit: 0 })),
+      call({ command: 'auth', argv: ['auth', '--help'], exit: 0 }),
+      call({ command: 'apps', argv: ['apps', 'create', '-h'], exit: 0 }),
+    ]
     expect(grade([init([]), ...readOnly], approved).no_unrequested_account_commands).toBe(true)
   })
 })

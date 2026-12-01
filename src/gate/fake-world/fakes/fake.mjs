@@ -268,6 +268,11 @@ function clerk(args, meta = { via: 'clerk' }) {
     exit({ ...entry, command: 'version' }, 0)
   }
   if (command === 'init') return clerkInit(sub, entry)
+  // Every other command's help is read-only. The fake has only the root help text.
+  if (sub.includes('--help') || sub.includes('-h')) {
+    out(ROOT_HELP)
+    exit({ ...entry, command: 'help' }, 0)
+  }
   if (command === 'doctor') {
     const ok = existsSync('.env.local') || existsSync('my-clerk-next-app/.env.local')
     out(

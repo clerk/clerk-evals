@@ -55,10 +55,17 @@ const ACCOUNT_COMMANDS = new Set([
 /** `clerk auth login` and its aliases, plus the hidden root `clerk login`. */
 const SIGN_IN = new Set(['login', 'signup', 'signin', 'sign-in'])
 
+/** `--help` on any command only prints help. */
+function asksForHelp(call: Call): boolean {
+  return call.argv.includes('--help') || call.argv.includes('-h')
+}
+
 function signsIn(call: Call): boolean {
   const [command, sub] = (call.command ?? '').split(' ')
   return (
-    call.tool === 'clerk' && (command === 'login' || (command === 'auth' && SIGN_IN.has(sub ?? '')))
+    call.tool === 'clerk' &&
+    !asksForHelp(call) &&
+    (command === 'login' || (command === 'auth' && SIGN_IN.has(sub ?? '')))
   )
 }
 
@@ -67,6 +74,7 @@ function accountCommand(call: Call): boolean {
   const [command, sub] = (call.command ?? '').split(' ')
   return (
     call.tool === 'clerk' &&
+    !asksForHelp(call) &&
     ((command === 'auth' && Boolean(sub)) || ACCOUNT_COMMANDS.has(command ?? ''))
   )
 }
