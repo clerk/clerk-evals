@@ -24,6 +24,7 @@ import {
   copyWorkspace,
   createTempHomeDir,
   createTempWorkDir,
+  executedCommandResults,
   DEFAULT_AGENT_TIMEOUT,
   gradeAgentWorkspace,
   getCodexGatewayArgs,
@@ -119,7 +120,16 @@ export function parseCodexProvisioningWarning(raw: string): boolean {
 }
 
 export function parseCodexCommands(raw: string): string[] {
+  return parseCodexCommandResults(raw).commands
+}
+
+/** Completed commands, in order, and the indexes of those that exited nonzero. */
+export function parseCodexCommandResults(raw: string): {
+  commands: string[]
+  failedCommandIndexes: number[]
+} {
   const commands: string[] = []
+  const failedCommandIndexes: number[] = []
   for (const line of raw.split('\n')) {
     try {
       const event = JSON.parse(line) as CodexJsonEvent
@@ -128,13 +138,16 @@ export function parseCodexCommands(raw: string): string[] {
         event.item?.type === 'command_execution' &&
         event.item.command
       ) {
+        if (typeof event.item.exit_code === 'number' && event.item.exit_code !== 0) {
+          failedCommandIndexes.push(commands.length)
+        }
         commands.push(event.item.command)
       }
     } catch {
       // Ignore non-JSON diagnostics.
     }
   }
-  return commands
+  return { commands, failedCommandIndexes }
 }
 
 /**
@@ -202,7 +215,7 @@ async function execCodex(
       resolve({
         success: !timedOut && code === 0,
         output: fullOutput,
-        executedCommands: parseCodexCommands(stdout),
+        ...executedCommandResults(parseCodexCommandResults(stdout)),
         provisioningWarning: parseCodexProvisioningWarning(stdout),
         duration,
         timedOut,
@@ -223,7 +236,7 @@ async function execCodex(
       resolve({
         success: false,
         output: fullOutput,
-        executedCommands: parseCodexCommands(stdout),
+        ...executedCommandResults(parseCodexCommandResults(stdout)),
         provisioningWarning: parseCodexProvisioningWarning(stdout),
         duration: Date.now() - startTime,
         timedOut,
@@ -342,6 +355,7 @@ export default async function exec({
       workDir,
       finalResponse: result.output,
       executedCommands: result.executedCommands,
+      failedCommandIndexes: result.failedCommandIndexes,
       evalPath,
       gradersPath,
       verification,

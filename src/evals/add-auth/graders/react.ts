@@ -1,9 +1,10 @@
 import { contains, containsAny, defineGraders, judge, matches, not } from '@/src/graders'
-import { ranClerkInit } from './init-command'
+import { ranClerkInit, skipsDeclinedSkills } from './init-command'
 
 export const graders = defineGraders({
   // Plain React has no accountless keys, so skip the claim-flow judge from setup-flow.ts.
   runs_clerk_init: ranClerkInit,
+  skips_declined_skills: skipsDeclinedSkills,
   clerk_react_package: contains('@clerk/react'),
   clerk_provider_usage: contains('<ClerkProvider'),
   main_file: containsAny(['main.tsx', 'main.jsx']),

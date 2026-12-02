@@ -26,6 +26,7 @@ import {
   createTempMCPConfig,
   createTempHomeDir,
   createTempWorkDir,
+  executedCommandResults,
   DEFAULT_AGENT_TIMEOUT,
   gradeAgentWorkspace,
   setupSkills,
@@ -47,6 +48,7 @@ type StreamJsonMessage = {
       name?: string
       id?: string
       tool_use_id?: string
+      is_error?: boolean
       input?: Record<string, unknown>
       content?: string | Array<{ text?: string }>
     }>
@@ -132,7 +134,16 @@ export function parseClaudeProvisioningWarning(raw: string): boolean {
 }
 
 export function parseClaudeCommands(raw: string): string[] {
+  return parseClaudeCommandResults(raw).commands
+}
+
+/** Bash commands with a tool result, in order, and the indexes of those that returned an error. */
+export function parseClaudeCommandResults(raw: string): {
+  commands: string[]
+  failedCommandIndexes: number[]
+} {
   const commands: string[] = []
+  const failedCommandIndexes: number[] = []
   const pending = new Map<string, string>()
   for (const line of raw.split('\n')) {
     try {
@@ -149,7 +160,10 @@ export function parseClaudeCommands(raw: string): string[] {
         }
         if (event.type === 'user' && block.type === 'tool_result' && block.tool_use_id) {
           const command = pending.get(block.tool_use_id)
-          if (command) commands.push(command)
+          if (command) {
+            if (block.is_error) failedCommandIndexes.push(commands.length)
+            commands.push(command)
+          }
           pending.delete(block.tool_use_id)
         }
       }
@@ -157,7 +171,7 @@ export function parseClaudeCommands(raw: string): string[] {
       // Ignore non-JSON diagnostics.
     }
   }
-  return commands
+  return { commands, failedCommandIndexes }
 }
 
 /**
@@ -228,7 +242,7 @@ async function execClaude(
       resolve({
         success: !timedOut && code === 0,
         output: fullOutput,
-        executedCommands: parseClaudeCommands(stdout),
+        ...executedCommandResults(parseClaudeCommandResults(stdout)),
         provisioningWarning: parseClaudeProvisioningWarning(stdout),
         duration,
         timedOut,
@@ -249,7 +263,7 @@ async function execClaude(
       resolve({
         success: false,
         output: fullOutput,
-        executedCommands: parseClaudeCommands(stdout),
+        ...executedCommandResults(parseClaudeCommandResults(stdout)),
         provisioningWarning: parseClaudeProvisioningWarning(stdout),
         duration: Date.now() - startTime,
         timedOut,
@@ -371,6 +385,7 @@ export default async function exec({
       workDir,
       finalResponse: result.output,
       executedCommands: result.executedCommands,
+      failedCommandIndexes: result.failedCommandIndexes,
       evalPath,
       gradersPath,
       verification,

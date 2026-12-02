@@ -65,7 +65,9 @@ describe('complete model publication', () => {
     const merged = mergeScores(selected.baseline, selected.mcp, selected.skills)
 
     expect(selected.includedModels).toEqual(['complete'])
-    expect(selected.baseline).toHaveLength(EVALUATIONS.length - 1)
+    expect(selected.baseline).toHaveLength(
+      EVALUATIONS.filter((evaluation) => evaluation.publishToLlmLeaderboard !== false).length,
+    )
     expect(merged.some((entry) => entry.category === 'Upgrades')).toBe(false)
   })
 

@@ -2,7 +2,11 @@ import { type LLMJudgeConfig, makeScorer } from '@/src/scorers/llm'
 
 export { getFileContent } from './files'
 
-export type GraderContext = { executedCommands?: readonly string[] }
+export type GraderContext = {
+  executedCommands?: readonly string[]
+  /** Indexes into `executedCommands` of commands that returned an error or exited nonzero. */
+  failedCommandIndexes?: readonly number[]
+}
 export type Grader = (input: string, context?: GraderContext) => Promise<boolean>
 export type Graders = Record<string, Grader>
 

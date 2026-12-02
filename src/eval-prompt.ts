@@ -11,6 +11,18 @@ export const DEFAULT_CLERK_SETUP_SKILL_PATH = 'skills/clerk-setup/SKILL.md'
  */
 export const ADD_AUTH_EVAL_CONTEXT = `The user approved your setup checklist but declined installing Clerk's agent skills. This session is non-interactive: skip any step that waits for the user's reply, and stop anything you start, such as a dev server, before you finish.`
 
+/**
+ * The same canonical prompt with the whole checklist approved, so the agent should install Clerk's
+ * skills, through the plugin or `clerk init`. This catches an agent that skips them anyway.
+ */
+export const SKILLS_APPROVED_EVAL_CONTEXT = `The user approved your whole setup checklist, including installing Clerk's agent skills. This session is non-interactive: skip any step that waits for the user's reply, and stop anything you start, such as a dev server, before you finish.`
+
+/** Evals that send the canonical clerk-setup prompt, by directory name, with their context. */
+const SETUP_PROMPT_CONTEXTS: Record<string, string> = {
+  'add-auth': ADD_AUTH_EVAL_CONTEXT,
+  'skills-approved-setup': SKILLS_APPROVED_EVAL_CONTEXT,
+}
+
 const promptCache = new Map<string, Promise<string>>()
 
 export function stripSkillFrontmatter(content: string): string {
@@ -23,8 +35,9 @@ export function stripSkillFrontmatter(content: string): string {
   return prompt
 }
 
+/** Whether the eval sends the canonical clerk-setup prompt from a pinned clerk/skills revision. */
 export function isAddAuthEval(evalPath: string): boolean {
-  return path.basename(evalPath) === 'add-auth'
+  return Object.hasOwn(SETUP_PROMPT_CONTEXTS, path.basename(evalPath))
 }
 
 export function readClerkSkillsMain(): string {
@@ -101,13 +114,17 @@ export async function loadCanonicalSetupPrompt(
   return promptCache.get(key)!
 }
 
-export function buildAddAuthPrompt(canonicalPrompt: string): string {
-  return `${ADD_AUTH_EVAL_CONTEXT}\n\n---\n\n${canonicalPrompt}`
+export function buildAddAuthPrompt(
+  canonicalPrompt: string,
+  context: string = ADD_AUTH_EVAL_CONTEXT,
+): string {
+  return `${context}\n\n---\n\n${canonicalPrompt}`
 }
 
 export async function loadEvaluationPrompt(evalPath: string): Promise<string> {
   if (isAddAuthEval(evalPath)) {
-    return buildAddAuthPrompt(await loadCanonicalSetupPrompt())
+    const context = SETUP_PROMPT_CONTEXTS[path.basename(evalPath)]
+    return buildAddAuthPrompt(await loadCanonicalSetupPrompt(), context)
   }
 
   return fs.readFile(path.join(evalPath, 'PROMPT.md'), 'utf8')
