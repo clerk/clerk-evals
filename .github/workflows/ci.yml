@@ -21,6 +21,13 @@ jobs:
         with:
           bun-version: '1.3.14'
       - run: bun install --frozen-lockfile
+      # The fake-world and start-state tests run the real Clerk CLI and skip without one. Install
+      # a pinned release outside PATH, the way the prompt gate does, so they run here.
+      - name: Install the Clerk CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/clerk-cli" --no-save --no-audit --no-fund clerk@4.4.0
+          echo "CLERK_GATE_CLI=$RUNNER_TEMP/clerk-cli/node_modules/.bin/clerk" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/clerk-cli/node_modules/.bin/clerk" --version
       # No gateway key here on purpose: unit tests must pass without one.
       - run: bun test
       - run: bun run typecheck

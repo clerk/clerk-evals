@@ -30,11 +30,12 @@ import {
 } from './world'
 
 const FIXTURE = path.resolve(import.meta.dir, '../../experiments/nextjs-prompt-ab/fixtures/next16')
-/** Tests that run the real Clerk CLI skip on machines without one. */
+/** Tests that run the real Clerk CLI skip on machines without one, but never in CI. */
 const hasCli = (() => {
   try {
     return Boolean(realClerkCli())
-  } catch {
+  } catch (error) {
+    if (process.env.CI) throw error
     return false
   }
 })()
