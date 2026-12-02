@@ -87,7 +87,7 @@ bun export:leaderboard --since 2026-03-20
 
 ## Environment Setup & Secrets
 
-This project requires Bun `>=1.3.0`. Install dependencies with `bun install`, then copy `.env.example` to `.env` and populate `VERCEL_AI_GATEWAY_API_KEY`. Avoid checking secrets into version control; reference them through `process.env` only.
+This project requires Bun `>=1.3.14`. Install dependencies with `bun install`, then copy `.env.example` to `.env` and populate `VERCEL_AI_GATEWAY_API_KEY`. Avoid checking secrets into version control; reference them through `process.env` only.
 
 For MCP evaluations, the runner connects to `https://mcp.clerk.dev/mcp` by default. Override with `MCP_SERVER_URL_OVERRIDE` for local testing.
 

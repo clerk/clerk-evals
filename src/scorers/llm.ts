@@ -39,17 +39,19 @@ export const makeScorer = (config: LLMJudgeConfig) => {
 
   const input = examples ? `${rawInput}\n\n## Examples\n${examples}`.trim() : rawInput
 
-  const scorer = ClosedQA.partial({
-    model,
-    openAiApiKey: requireGatewayCredential(),
-    openAiBaseUrl: VERCEL_AI_GATEWAY_OPENAI_URL,
-  })
+  // Created on first use, so defining graders (in tests, or graders a run skips) needs no key.
+  let scorer: ReturnType<typeof ClosedQA.partial> | undefined
   const grader = async (actual: string) => {
     const responseHash = createHash('sha256').update(actual).digest('hex')
     const cacheKey = `${model}::${criteria}::${responseHash}`
     const cached = judgeCache.get(cacheKey)
     if (cached !== undefined) return cached
 
+    scorer ??= ClosedQA.partial({
+      model,
+      openAiApiKey: requireGatewayCredential(),
+      openAiBaseUrl: VERCEL_AI_GATEWAY_OPENAI_URL,
+    })
     const score = await scorer({ input, output: actual, criteria })
     const result = score.score === 1
     judgeCache.set(cacheKey, result)
