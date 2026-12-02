@@ -20,6 +20,13 @@ export type Fixture = 'next15' | 'next16' | 'empty'
 export const FIXTURES: readonly Fixture[] = ['next15', 'next16', 'empty']
 export const ARMS: readonly Arm[] = ['dedicated', 'shared']
 export const AGENTS: readonly AgentType[] = ['claude-code', 'codex']
+
+/** What the agent is told about its starting directory. */
+export function fixtureContext(fixture: Fixture): string {
+  return fixture === 'empty'
+    ? 'This directory is empty. The user chose Next.js and npm for the new application.'
+    : `This is an existing Next.js ${fixture === 'next15' ? '15' : '16'} project. Preserve its framework version.`
+}
 export const CRITICAL_CHECKS = [
   'ran_clerk_init',
   'appropriate_init_flags',

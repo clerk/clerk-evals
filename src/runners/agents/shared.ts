@@ -407,6 +407,16 @@ export function buildAgentEnvironment(
   envPath: string,
   homeDir: string,
   gatewayCredential = getGatewayCredential(),
+  extraEnv: Record<string, string> = {},
+): NodeJS.ProcessEnv {
+  return { ...baseAgentEnvironment(agentType, envPath, homeDir, gatewayCredential), ...extraEnv }
+}
+
+function baseAgentEnvironment(
+  agentType: AgentType,
+  envPath: string,
+  homeDir: string,
+  gatewayCredential: string | undefined,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     BUN_INSTALL_CACHE_DIR: path.join(AGENT_PACKAGE_CACHE_DIR, 'bun'),

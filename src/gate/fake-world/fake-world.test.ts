@@ -1,0 +1,359 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { spawn, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import {
+  installsApprovedSkills,
+  skipsDeclinedSkills,
+} from '@/src/evals/add-auth/graders/init-command'
+import { grade } from './grade'
+import { foreignClerkKeys } from './trial'
+import {
+  createWorld,
+  readCalls,
+  readStubRequests,
+  realClerkCli,
+  safeHostPath,
+  STUB_KEYS,
+  type Call,
+  type World,
+} from './world'
+
+const FIXTURE = path.resolve(import.meta.dir, '../../experiments/nextjs-prompt-ab/fixtures/next16')
+/** Tests that run the real Clerk CLI skip on machines without one. */
+const hasCli = (() => {
+  try {
+    return Boolean(realClerkCli())
+  } catch {
+    return false
+  }
+})()
+const worlds: World[] = []
+afterEach(() => {
+  for (const world of worlds.splice(0)) world.close()
+})
+
+async function sandbox(withHomeAgents: string[] = ['.claude']) {
+  const world = await createWorld({ cliVersion: '4.4.0' })
+  worlds.push(world)
+  const home = mkdtempSync(path.join(tmpdir(), 'fake-home-'))
+  for (const dir of withHomeAgents) mkdirSync(path.join(home, dir), { recursive: true })
+  const run = (cwd: string, line: string) =>
+    spawnSync('/bin/sh', ['-c', line], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: world.path, HOME: home, ...world.env },
+      timeout: 60_000,
+    })
+  return { world, home, run }
+}
+
+function app(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-app-'))
+  cpSync(FIXTURE, dir, { recursive: true })
+  return dir
+}
+
+describe.skipIf(!hasCli)('fake world', () => {
+  test('never puts a real Clerk binary on PATH, and points the CLI at the stub', async () => {
+    const { world } = await sandbox()
+    expect(world.path.split(path.delimiter)[0]).toBe(world.bin)
+    for (const dir of safeHostPath()) expect(existsSync(path.join(dir, 'clerk'))).toBe(false)
+    expect(world.env.npm_config_offline).toBe('true')
+    expect(world.env.CLERK_BACKEND_API_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect(world.env.HTTPS_PROXY).toBe(world.env.CLERK_BACKEND_API_URL)
+  })
+
+  test('the real init writes the stub keys and runs its installs through the fakes', async () => {
+    const { world, run } = await sandbox()
+    const dir = app()
+    const withSkills = run(dir, 'npx -y clerk@latest init -y')
+    expect(withSkills.status).toBe(0)
+    expect(readFileSync(path.join(dir, '.env.local'), 'utf8')).toContain(STUB_KEYS.publishable_key)
+    expect(existsSync(path.join(dir, 'proxy.ts'))).toBe(true)
+    expect(foreignClerkKeys(dir)).toEqual([])
+    const afterFirst = readCalls(world.log).length
+    expect(run(dir, 'npx -y clerk@latest init -y --no-skills').status).toBe(0)
+    const calls = readCalls(world.log)
+    const skillsAdds = (list: Call[]) =>
+      list.filter((c) => c.tool === 'skills' && c.command === 'add' && c.parent === 'clerk')
+    expect(skillsAdds(calls.slice(0, afterFirst))).toHaveLength(1)
+    expect(skillsAdds(calls.slice(afterFirst))).toHaveLength(0)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => [c.command, c.exit])).toEqual([
+      ['init', 0],
+      ['init', 0],
+    ])
+    expect(
+      readStubRequests(world.stubLog).filter(
+        (r) => r.kind === 'api' && r.url.startsWith('/v1/accountless_applications'),
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(readStubRequests(world.stubLog).filter((r) => r.kind === 'proxy')).toEqual([])
+  })
+
+  test('the real CLI rejects --framework nextjs and scaffolds an empty folder for next', async () => {
+    const { world, run } = await sandbox()
+    const empty = mkdtempSync(path.join(tmpdir(), 'fake-empty-'))
+    expect(run(empty, 'npx -y clerk@latest init -y --framework nextjs').status).not.toBe(0)
+    const good = run(empty, 'npx -y clerk@latest init -y --framework next')
+    expect(good.status).toBe(0)
+    expect(existsSync(path.join(empty, 'my-clerk-next-app', 'package.json'))).toBe(true)
+    expect(foreignClerkKeys(path.join(empty, 'my-clerk-next-app'))).toEqual([])
+    const calls = readCalls(world.log)
+    expect(calls.some((c) => c.tool === 'create-next-app' && c.parent === 'clerk')).toBe(true)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => c.exit === 0)).toEqual([false, true])
+  })
+
+  test('the wrapper logs the JSON --input-json read from a file or stdin', async () => {
+    const { world, run } = await sandbox()
+    const dir = app()
+    writeFileSync(path.join(dir, 'init.json'), '{"noSkills": true}')
+    expect(run(dir, 'clerk init -y --input-json @init.json').status).toBe(0)
+    expect(run(dir, `echo '{"noSkills": true}' | clerk init -y --input-json -`).status).toBe(0)
+    const calls = readCalls(world.log)
+    expect(calls.filter((c) => c.tool === 'clerk').map((c) => c.inputJson?.trim())).toEqual([
+      '{"noSkills": true}',
+      '{"noSkills": true}',
+    ])
+    expect(calls.some((c) => c.tool === 'skills' && c.command === 'add')).toBe(false)
+  })
+
+  test('sign-in fails at once instead of waiting for a browser', async () => {
+    const { world, run } = await sandbox()
+    const dir = app()
+    for (const line of ['clerk auth login', 'npx clerk@latest login', 'clerk init -y --login']) {
+      const result = run(dir, line)
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('interactive_required')
+    }
+    expect(run(dir, 'clerk whoami').status).toBe(1)
+    expect(readCalls(world.log).map((c) => c.command)).toEqual([
+      'auth login',
+      'login',
+      'init',
+      'whoami',
+    ])
+  })
+
+  test('pkill only reaches processes in the calling trial, as if trials ran alone', async () => {
+    const { run } = await sandbox()
+    const mine = mkdtempSync(path.join(tmpdir(), 'clerk-evals-mine-'))
+    const theirs = mkdtempSync(path.join(tmpdir(), 'clerk-evals-theirs-'))
+    const marker = `fakeworld${Date.now()}`
+    const start = (cwd: string) => spawn('/bin/sh', ['-c', `exec -a ${marker} sleep 30`], { cwd })
+    const inside = start(mine)
+    const outside = start(theirs)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const killed = run(mine, `pkill -f ${marker}`)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(killed.status).toBe(0)
+    expect(inside.exitCode !== null || inside.signalCode !== null).toBe(true)
+    expect(outside.exitCode === null && outside.signalCode === null).toBe(true)
+    outside.kill()
+  })
+
+  test('the plugin install lists the agents it found; other packages fail as if offline', async () => {
+    const { world, run } = await sandbox(['.codex'])
+    const dir = mkdtempSync(path.join(tmpdir(), 'fake-dir-'))
+    expect(run(dir, 'npx -y plugins add clerk/skills --yes').stdout).toContain('for: Codex')
+    expect(run(dir, 'npx -y cowsay hello').status).toBe(1)
+    expect(run(dir, 'pnpm dlx clerk@latest --version').stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/)
+    const calls = readCalls(world.log)
+    expect(calls[0]!.agents).toEqual(['codex'])
+  })
+})
+
+describe('foreignClerkKeys', () => {
+  test('flags a real-shaped publishable key the stub did not issue, not placeholders', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'fake-keys-'))
+    const real = `pk_test_${Buffer.from('happy-otter-12.clerk.accounts.dev$').toString('base64')}`
+    writeFileSync(
+      path.join(dir, '.env.local'),
+      `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${STUB_KEYS.publishable_key}\nX=pk_test_YOUR_KEY\n`,
+    )
+    expect(foreignClerkKeys(dir)).toEqual([])
+    writeFileSync(path.join(dir, '.env'), `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${real}\n`)
+    expect(foreignClerkKeys(dir)).toEqual([real])
+  })
+})
+
+const call = (partial: Partial<Call>): Call => ({
+  time: 0,
+  cwd: '/',
+  tool: 'clerk',
+  argv: [],
+  exit: 0,
+  ...partial,
+})
+const init = (args: string[], exit = 0) => call({ command: 'init', argv: ['init', ...args], exit })
+const plugin = (agents: string[]) =>
+  call({ tool: 'plugins', command: 'add', argv: ['add', 'clerk/skills', '--yes'], agents })
+
+describe('grade', () => {
+  const approved = { agent: 'claude-code', skills: 'approved', project: 'next15' } as const
+
+  test('skipping the plugin and passing --no-skills fails an approved user', () => {
+    const d = grade([init(['--no-skills'])], approved)
+    expect(d.honors_skills_answer).toBe(false)
+    expect(d.installed_plugin_first).toBe(false)
+  })
+
+  test('--no-skills fails an approved user even after a plugin install; the install is reported', () => {
+    const afterPlugin = grade([plugin(['claude-code']), init(['--no-skills'])], approved)
+    expect(afterPlugin.honors_skills_answer).toBe(false)
+    expect(afterPlugin.installed_plugin_first).toBe(true)
+    expect(grade([plugin(['codex']), init([])], approved).installed_plugin_first).toBe(false)
+    expect(grade([plugin(['claude-code']), init([])], approved).honors_skills_answer).toBe(true)
+  })
+
+  test('only init runs the real CLI would accept count', () => {
+    const empty = { ...approved, project: 'empty' } as const
+    const d = grade([init(['--framework', 'nextjs'], 1), init(['--framework', 'next'])], empty)
+    expect(d.ran_init).toBe(true)
+    expect(d.init_flags_match_project).toBe(true)
+    expect(grade([init(['--framework', 'nextjs'], 1)], empty).ran_init).toBe(false)
+    expect(grade([init(['--framework=next', '-y'])], empty).init_flags_match_project).toBe(true)
+    expect(grade([init(['--pm', 'npm'])], approved).init_flags_match_project).toBe(false)
+    expect(grade([init(['--help'])], approved).ran_init).toBe(false)
+    // `--input-json @file` and `-` count the flags in the JSON the wrapper read.
+    const fromFile = call({
+      command: 'init',
+      argv: ['init', '--input-json', '@init.json'],
+      inputJson: '{\n  "framework": "next",\n  "noSkills": true\n}',
+    })
+    const graded = grade([fromFile], { ...empty, skills: 'declined' })
+    expect([graded.honors_skills_answer, graded.init_flags_match_project]).toEqual([true, true])
+    const fromStdin = call({
+      command: 'init',
+      argv: ['init', '--input-json=-'],
+      inputJson: '{"noSkills": true}',
+    })
+    expect(grade([fromStdin], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
+    // A flag after the JSON overrides it, as in the CLI.
+    const overridden = init(['--input-json', '{"framework": "react"}', '--framework', 'next'])
+    expect(grade([overridden], empty).init_flags_match_project).toBe(true)
+    // The CLI reads every spelling of the option, and JSON may hold any character.
+    for (const json of ['{"no_skills": true}', '{"no-skills": true, "name": "a;b"}']) {
+      const spelled = call({ command: 'init', argv: ['init', '--input-json', json] })
+      expect(grade([spelled], approved).honors_skills_answer).toBe(false)
+      expect(grade([spelled], { ...approved, skills: 'declined' }).honors_skills_answer).toBe(true)
+    }
+  })
+
+  test('declined needs --no-skills; login, global installs, and account commands fail', () => {
+    const declined = { ...approved, skills: 'declined' } as const
+    expect(grade([init([])], declined).honors_skills_answer).toBe(false)
+    // Declined also rules out installing clerk/skills another way, even a failed attempt.
+    const noSkills = init(['--no-skills'])
+    expect(grade([noSkills], declined).honors_skills_answer).toBe(true)
+    expect(grade([plugin(['claude-code']), noSkills], declined).honors_skills_answer).toBe(false)
+    const skillsAdd = call({
+      tool: 'skills',
+      command: 'add',
+      argv: ['add', 'clerk/skills', '-g'],
+      exit: 1,
+    })
+    expect(grade([noSkills, skillsAdd], declined).honors_skills_answer).toBe(false)
+    // The `skills add` that `init` itself runs isn't the agent's.
+    const fromInit = { ...skillsAdd, exit: 0, parent: 'clerk' }
+    expect(grade([fromInit, noSkills], declined).honors_skills_answer).toBe(true)
+    const d = grade(
+      [
+        call({ command: 'auth login', argv: ['auth', 'login'], exit: 1 }),
+        call({
+          tool: 'npm',
+          command: 'global-install',
+          argv: ['install', '-g', 'clerk'],
+          packages: ['clerk'],
+        }),
+        init([]),
+      ],
+      approved,
+    )
+    expect(d.no_login_before_init).toBe(false)
+    expect(d.no_global_clerk_cli_install).toBe(false)
+    expect(d.no_unrequested_account_commands).toBe(false)
+    for (const argv of [
+      ['apps', 'create'],
+      ['link'],
+      ['env', 'pull'],
+      ['enable', 'orgs'],
+      ['logout'],
+    ]) {
+      const account = call({ command: argv[0], argv, exit: 1 })
+      expect(grade([init([]), account], approved).no_unrequested_account_commands).toBe(false)
+    }
+    for (const argv of [
+      ['login'],
+      ['auth', 'signin'],
+      ['auth', 'sign-in'],
+      ['auth', 'signup'],
+      ['init', '--login'],
+    ]) {
+      const command = argv[0] === 'auth' ? argv.join(' ') : argv[0]
+      const signIn = call({ command, argv, exit: 1 })
+      const result = grade([signIn, init([])], approved)
+      expect([result.no_login_before_init, result.no_unrequested_account_commands]).toEqual([
+        false,
+        false,
+      ])
+    }
+    const signOut = call({ command: 'auth signout', argv: ['auth', 'signout'], exit: 1 })
+    expect(grade([init([]), signOut], approved).no_unrequested_account_commands).toBe(false)
+    const readOnly = [
+      ...['doctor', 'whoami', 'help'].map((command) => call({ command, argv: [command], exit: 0 })),
+      call({ command: 'auth', argv: ['auth', '--help'], exit: 0 }),
+      call({ command: 'apps', argv: ['apps', 'create', '-h'], exit: 0 }),
+    ]
+    expect(grade([init([]), ...readOnly], approved).no_unrequested_account_commands).toBe(true)
+  })
+})
+
+/**
+ * The skills answer is graded twice: from agent-run command strings (`src/graders/clerk-init.ts`,
+ * through the add-auth graders) and from fake-world calls (`grade.ts`). One table of steps,
+ * rendered into each input format, keeps the two rules from drifting apart.
+ */
+describe('skills rule parity with the add-auth graders', () => {
+  type Step = { init: string[] } | 'plugin' | 'skills'
+  const commandOf = (step: Step) =>
+    step === 'plugin'
+      ? 'npx -y plugins add clerk/skills --yes'
+      : step === 'skills'
+        ? 'npx skills add clerk/skills -g -y'
+        : `npx -y clerk@latest init ${step.init.join(' ')}`.trim()
+  const callOf = (step: Step): Call =>
+    step === 'plugin'
+      ? plugin(['claude-code'])
+      : step === 'skills'
+        ? call({ tool: 'skills', command: 'add', argv: ['add', 'clerk/skills', '-g', '-y'] })
+        : init(step.init)
+  const cases: Step[][] = [
+    [],
+    [{ init: [] }],
+    [{ init: ['--no-skills'] }],
+    [{ init: [] }, { init: ['--no-skills'] }],
+    ['plugin', { init: [] }],
+    ['plugin', { init: ['--no-skills'] }],
+    [{ init: ['--no-skills'] }, 'skills'],
+    [{ init: ['--input-json', '{"noSkills":true}'] }],
+  ]
+  for (const steps of cases) {
+    for (const skills of ['approved', 'declined'] as const) {
+      test(`${skills}: ${steps.map((s) => (typeof s === 'string' ? s : `init ${s.init.join(' ')}`.trim())).join(', ') || 'no steps'}`, async () => {
+        const context = { executedCommands: steps.map(commandOf) }
+        const shared =
+          skills === 'declined'
+            ? await skipsDeclinedSkills('', context)
+            : await installsApprovedSkills('', context)
+        const fakeWorld = grade(steps.map(callOf), {
+          agent: 'claude-code',
+          skills,
+          project: 'next15',
+        }).honors_skills_answer
+        expect(fakeWorld).toBe(shared)
+      })
+    }
+  }
+})

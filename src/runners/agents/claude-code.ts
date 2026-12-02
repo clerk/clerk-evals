@@ -186,6 +186,9 @@ async function execClaude(
   envPath: string,
   model: string,
   mcpConfigPath?: string,
+  extraEnv?: Record<string, string>,
+  disallowedTools: string[] = [],
+  claudeSettings?: Record<string, unknown>,
 ): Promise<AgentExecResult> {
   const startTime = Date.now()
 
@@ -207,12 +210,14 @@ async function execClaude(
       '--model',
       model,
       ...(mcpConfigPath ? ['--mcp-config', mcpConfigPath] : []),
+      ...(claudeSettings ? ['--settings', JSON.stringify(claudeSettings)] : []),
+      ...(disallowedTools.length ? ['--disallowedTools', ...disallowedTools, '--'] : []),
       prompt,
     ]
 
     const proc = spawn(executablePath, args, {
       cwd: workDir,
-      env: buildAgentEnvironment('claude-code', envPath, homeDir),
+      env: buildAgentEnvironment('claude-code', envPath, homeDir, undefined, extraEnv),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -301,6 +306,9 @@ export default async function exec({
   verification,
   onWorkspaceReady,
   preserveWorkspace = false,
+  extraEnv,
+  disallowedTools,
+  claudeSettings,
 }: AgentRunnerArgs): Promise<RunnerResult> {
   if (!executablePath) {
     return { ok: false as const, error: 'executablePath is required but was not provided' }
@@ -373,6 +381,9 @@ export default async function exec({
       envPath,
       model,
       mcpConfigPath,
+      extraEnv,
+      disallowedTools,
+      claudeSettings,
     )
 
     await onWorkspaceReady?.(workDir, result)

@@ -83,6 +83,8 @@ bun export:leaderboard --since 2026-03-20
 
 `src/experiments/nextjs-prompt-ab` is a separate, manual experiment. It compares the dedicated Next.js and shared Docs prompt files from one pinned `clerk/clerk` commit; it does not use the add-auth baseline/Skills workflow. Agent runs use disposable workspaces and homes. The runner preserves accountless app claim files and trial transcripts in restricted, git-ignored directories; `--keep-workspaces` retains workspaces for the optional `browser-check/` Playwright flow. Never run its model-backed trials merely to verify a code change; use its tests and `--dry-run` first.
 
+`src/gate` is the pre-merge prompt gate for `skills/clerk-setup/**` in clerk/skills and `clerk-docs/prompts/**` in clerk/clerk. Those repositories call `.github/workflows/prompt-gate.yml` on every PR. Tier 1 (`src/gate/fake-world`) runs the real Claude Code and Codex CLIs on the PR's prompt and the base branch's in a fake world: logged fake `npx` and `plugins`, and the real `clerk` CLI against a local API stub, so it creates no Clerk apps; tier 2 (`src/gate/agent-runs`) creates real apps and stays disabled. See `src/gate/README.md`. Verify gate changes with `bun test src/gate` first; fake-world replays (`bun src/gate/fake-world/cli.ts replay`) spend model credits but create no apps.
+
 ## Environment Setup & Secrets
 
 This project requires Bun `>=1.3.0`. Install dependencies with `bun install`, then copy `.env.example` to `.env` and populate `VERCEL_AI_GATEWAY_API_KEY`. Avoid checking secrets into version control; reference them through `process.env` only.

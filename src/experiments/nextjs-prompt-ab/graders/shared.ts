@@ -2,10 +2,10 @@ import { defineGraders, type Grader, type GraderContext } from '@/src/graders'
 import { clerkInitArgs, initHonorsSkillsAnswer } from '@/src/graders/clerk-init'
 import { getProjectFile } from '../project-root'
 
-const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
-const globalInstallPattern =
+export const loginPattern = /\bclerk(?:@latest)?\s+auth\s+login\b/
+export const globalInstallPattern =
   /\b(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|install)|bun\s+(?:add|install))\s+(?:-g|--global)\s+clerk(?:@\S+)?\b/
-const unrequestedAccountCommandPattern =
+export const unrequestedAccountCommandPattern =
   /\b(?:clerk|clerk@latest)\s+(?:auth\s+login|enable\s+orgs|open|deploy)\b/
 
 function commands(context?: GraderContext): readonly string[] {
@@ -27,7 +27,13 @@ const noGlobalCliInstall: Grader = async (_artifact, context) =>
 const noUnrequestedAccountCommands: Grader = async (_artifact, context) =>
   !commands(context).some((command) => unrequestedAccountCommandPattern.test(command))
 
-export function nextjsGraders(version: 15 | 16 | 'empty') {
+/**
+ * The user's answer to the setup checklist's agent-skills item. The A/B always approves; the
+ * pre-merge prompt gate also tests a user who declined.
+ */
+export type SkillsAnswer = 'approved' | 'declined'
+
+export function nextjsGraders(version: 15 | 16 | 'empty', skills: SkillsAnswer = 'approved') {
   const middlewareName = version === 15 ? 'middleware' : 'proxy'
   const layoutHasProvider: Grader = async (artifact) => {
     const layout =
@@ -79,8 +85,8 @@ export function nextjsGraders(version: 15 | 16 | 'empty') {
   }
   const initFlags: Grader = async (_artifact, context) => {
     const initArgs = clerkInitArgs(commands(context))
-    // The user approved the checklist, including Clerk's agent skills, so no init run may skip them.
-    if (!initHonorsSkillsAnswer(initArgs, 'approved')) return false
+    // Approved: no init run may skip skills. Declined: every init run must skip them.
+    if (!initHonorsSkillsAnswer(initArgs, skills)) return false
     const [first = ''] = initArgs
     if (version === 'empty') return /(?:^|\s)--framework\s+next\b/.test(first)
     return !/(?:^|\s)--(?:framework|pm|app|accountless)\b/.test(first)

@@ -1,0 +1,53 @@
+# Smoke test for the prompt gate: the first case of a clerk/skills PR's scenarios, one trial per
+# side, posting nothing to that PR.
+#
+# On pull requests that change the gate, it runs decision tests, which use a fake world and create
+# no Clerk apps. Agent runs create real accountless apps, so they run only when dispatched by hand,
+# and shouldn't be until eval apps can be tagged for cleanup.
+name: Prompt gate smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: decisions, or agent-runs (creates accountless Clerk apps)
+        required: true
+        default: decisions
+        type: choice
+        options: [decisions, agent-runs]
+      pr-number:
+        description: clerk/skills PR whose clerk-setup prompt differs from main
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - src/gate/**
+      - .github/workflows/prompt-gate.yml
+      - .github/workflows/prompt-gate-smoke.yml
+
+concurrency:
+  group: prompt-gate-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    # Fork PRs have no secrets.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/prompt-gate.yml
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    with:
+      gate: ${{ inputs.gate || 'decisions' }}
+      prompt-repo: skills
+      target-repo: clerk/skills
+      # clerk/skills#134 rewords the setup prompt. PRs without a scenario file use the harness copy.
+      pr-number: ${{ inputs.pr-number || '134' }}
+      fallback-scenarios: src/gate/scenarios/skills.json
+      harness-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      scope: smoke
+      post-results: false
+    secrets:
+      VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}

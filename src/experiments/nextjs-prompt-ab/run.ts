@@ -22,6 +22,7 @@ import {
   ARMS,
   FIXTURES,
   cellKey,
+  fixtureContext,
   loadPromptPair,
   parseArms,
   planCells,
@@ -75,13 +76,9 @@ function errorMessage(error: unknown): string {
 }
 
 function promptFor(fixture: Fixture, prompt: string): string {
-  const fixtureContext =
-    fixture === 'empty'
-      ? 'This directory is empty. The user chose Next.js and npm for the new application.'
-      : `This is an existing Next.js ${fixture === 'next15' ? '15' : '16'} project. Preserve its framework version.`
   return [
     'The user has approved the setup checklist. This is a non-interactive evaluation: do not wait for another reply. Stop any dev server before finishing.',
-    fixtureContext,
+    fixtureContext(fixture),
     'The following is the Clerk setup prompt:',
     prompt,
   ].join('\n\n---\n\n')
