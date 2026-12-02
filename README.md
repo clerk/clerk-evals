@@ -6,7 +6,7 @@ Evaluation suites for testing how language models and coding agents write Clerk 
 
 ## Quickstart
 
-Install [Bun](https://bun.sh) `>=1.3.0`, then add a Vercel AI Gateway key. See [`.env.example`](./.env.example).
+Install [Bun](https://bun.sh) `>=1.3.14`, then add a Vercel AI Gateway key. See [`.env.example`](./.env.example).
 
 ```bash
 cp .env.example .env

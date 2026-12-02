@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.3.0'
+          bun-version: '1.3.14'
       - name: Resolve immutable source versions
         id: sources
         env:
@@ -139,7 +139,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.3.0'
+          bun-version: '1.3.14'
       - name: Install locked harness dependencies and coding agent
         run: |
           bun install --frozen-lockfile
@@ -254,7 +254,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.latest.outputs.superseded != 'true'
         with:
-          bun-version: '1.3.0'
+          bun-version: '1.3.14'
       - name: Download this run's baseline
         if: steps.latest.outputs.superseded != 'true' && needs.prepare.outputs.baseline_run_id == ''
         uses: actions/download-artifact@v4

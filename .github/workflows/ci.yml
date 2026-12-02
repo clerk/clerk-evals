@@ -19,8 +19,6 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          # bunfig.toml's [test] pathIgnorePatterns, which keeps the agents' hidden tests out of
-          # `bun test`, needs a newer Bun than 1.3.0.
           bun-version: '1.3.14'
       - run: bun install --frozen-lockfile
       # No gateway key here on purpose: unit tests must pass without one.
