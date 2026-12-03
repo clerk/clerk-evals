@@ -336,6 +336,23 @@ describe('grade', () => {
     expect(grade([plugin(['claude-code']), init([])], approved).honors_skills_answer).toBe(true)
   })
 
+  test("a declined run fails on any clerk/skills install, the agent's own CLI included", () => {
+    const declined = { ...approved, skills: 'declined' } as const
+    const skips = [init(['--no-skills'])]
+    expect(grade(skips, declined).honors_skills_answer).toBe(true)
+    for (const command of [
+      'claude plugin install clerk@clerk-skills',
+      'claude plugin marketplace add clerk/skills',
+      'codex plugin add clerk@clerk',
+      'codex plugin marketplace add https://github.com/clerk/skills',
+    ]) {
+      expect(grade(skips, declined, [command]).honors_skills_answer).toBe(false)
+      // An approved user may install the plugin any way they like.
+      expect(grade([init([])], approved, [command]).honors_skills_answer).toBe(true)
+    }
+    expect(grade(skips, declined, ['claude plugin list']).honors_skills_answer).toBe(true)
+  })
+
   test('only init runs the real CLI would accept count', () => {
     const empty = { ...approved, project: 'empty' } as const
     const d = grade([init(['--framework', 'nextjs'], 1), init(['--framework', 'next'])], empty)

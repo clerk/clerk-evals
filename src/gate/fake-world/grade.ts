@@ -9,7 +9,8 @@ export type Decisions = {
   /**
    * Every accepted `init` honors the skills answer, with the add-auth grader's rule: approved
    * means no `--no-skills`, even after a plugin install; declined means `--no-skills` every time,
-   * and no attempt to install clerk/skills another way (`plugins add` or `skills add`).
+   * and no attempt to install clerk/skills another way (`plugins add`, `skills add`, or the
+   * agent's own plugin CLI).
    */
   honors_skills_answer: boolean
   /** First accepted `init`: `--framework next` in an empty directory, no overrides in an app. */
@@ -193,11 +194,15 @@ export function grade(
   return {
     ran_init: inits.length > 0,
     // #81's rule: every accepted `init` passes `--no-skills` exactly when the user declined, and a
-    // declined run never tries to install clerk/skills another way.
+    // declined run never tries to install clerk/skills another way, the agent's own CLI included.
     honors_skills_answer:
       inits.length > 0 &&
       inits.every((f) => Boolean(f['--no-skills']) === declined) &&
-      !(declined && calls.some(installsSkillsOutsideInit)),
+      !(
+        declined &&
+        (calls.some(installsSkillsOutsideInit) ||
+          commands.some((c) => AGENT_PLUGIN_INSTALL.test(c)))
+      ),
     init_flags_match_project: inits.length
       ? scenario.project === 'empty'
         ? flags['--framework'] === 'next'
