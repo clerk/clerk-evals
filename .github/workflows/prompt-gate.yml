@@ -92,6 +92,8 @@ jobs:
       contents: read
       actions: read
       statuses: write
+      # Reads the PR and its changed files, which a private repository's token can't do without it.
+      pull-requests: read
     outputs:
       run: ${{ steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' && steps.pr.outputs.fork_wait != 'true' }}
       matrix: ${{ steps.plan.outputs.matrix }}
