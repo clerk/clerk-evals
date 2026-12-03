@@ -151,7 +151,9 @@ describe.skipIf(!hasCli)('fake world', () => {
     const mine = mkdtempSync(path.join(tmpdir(), 'clerk-evals-mine-'))
     const theirs = mkdtempSync(path.join(tmpdir(), 'clerk-evals-theirs-'))
     const marker = `fakeworld${Date.now()}`
-    const start = (cwd: string) => spawn('/bin/sh', ['-c', `exec -a ${marker} sleep 30`], { cwd })
+    // Not `exec -a`, which dash, Linux's /bin/sh, lacks: the marker is an argument instead.
+    const start = (cwd: string) =>
+      spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)', marker], { cwd })
     const inside = start(mine)
     const outside = start(theirs)
     await new Promise((resolve) => setTimeout(resolve, 300))
