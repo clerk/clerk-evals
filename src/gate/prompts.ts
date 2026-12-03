@@ -6,9 +6,28 @@ import {
   suitePromptPath,
   type PromptRepo,
   type ScenarioFile,
+  type Suite,
 } from './scenarios'
 
-export type PromptText = { content: string; sha256: string }
+export type PromptText = {
+  content: string
+  sha256: string
+  /**
+   * The prompt without its suite's appended text, as the `plugin` start state installs the skill.
+   * Each side renders it from its own scenario file, so a changed hint stays out of both copies.
+   */
+  skill?: string
+}
+
+function promptText(suite: Suite, raw: string): PromptText {
+  const content = renderPrompt(suite, raw)
+  return {
+    content,
+    sha256: sha256(content),
+    skill: renderPrompt({ ...suite, append: undefined }, raw),
+  }
+}
+
 /** A covered prompt whose text differs from the base branch. */
 export type PromptVariant = {
   id: string
@@ -65,9 +84,9 @@ export function planPrompts(input: {
     }
     const baseSuite =
       input.mainScenarios?.suites.find((candidate) => candidate.prompt === suite.prompt) ?? suite
-    const pr = renderPrompt(suite, head)
-    const base = renderPrompt(baseSuite, main)
-    if (pr === base) {
+    const pr = promptText(suite, head)
+    const base = promptText(baseSuite, main)
+    if (pr.content === base.content) {
       if (head !== main) plan.unchanged.push(promptPath)
     } else if (
       promptPath === DOCS_SHARED_PATH &&
@@ -81,8 +100,8 @@ export function planPrompts(input: {
         suite: index,
         path: promptPath,
         label: suite.label,
-        pr: { content: pr, sha256: sha256(pr) },
-        main: { content: base, sha256: sha256(base) },
+        pr,
+        main: base,
       })
     }
   })
@@ -100,8 +119,7 @@ export function nightlyVariants(input: {
     const raw = input.read(promptPath)
     if (raw === undefined)
       throw new Error(`The scenario file names a missing prompt: ${promptPath}`)
-    const text = renderPrompt(suite, raw)
-    const rendered = { content: text, sha256: sha256(text) }
+    const rendered = promptText(suite, raw)
     return [
       {
         id: `v${index}`,

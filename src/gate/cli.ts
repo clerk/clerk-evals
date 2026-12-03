@@ -35,6 +35,7 @@ import { runShard } from './run-shard'
 import {
   mergeScenarioFiles,
   parseScenarioFile,
+  withStartStates,
   SCENARIO_FILES,
   suitePromptPath,
   type PromptRepo,
@@ -187,10 +188,15 @@ async function prepare(): Promise<void> {
   }
   const headScenarios = parseScenarioFile(scenarioText)
   const mainScenarios = mainScenarioText ? parseScenarioFile(mainScenarioText) : undefined
-  const scenarios = mergeScenarioFiles(
-    headScenarios,
-    mainScenarios,
-    (suite) => readOptional(headDir, suitePromptPath(SCENARIO_FILES[repo], suite)) !== undefined,
+  // Start-state cases come from the harness, so callers' scenario files don't list them.
+  const scenarios = withStartStates(
+    mergeScenarioFiles(
+      headScenarios,
+      mainScenarios,
+      (suite) => readOptional(headDir, suitePromptPath(SCENARIO_FILES[repo], suite)) !== undefined,
+    ),
+    mode.name,
+    scope,
   )
   const sharedChanged =
     repo === 'docs' &&

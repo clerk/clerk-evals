@@ -6,7 +6,7 @@ import { redact } from './agent-runs/redact'
 import { runTrial } from './fake-world/trial'
 import { realClerkCliVersion } from './fake-world/world'
 import type { Mode } from './modes'
-import type { Shard, TrialResult, Versions } from './plan'
+import { criticalChecksFor, type Shard, type TrialResult, type Versions } from './plan'
 import type { PromptVariant } from './prompts'
 
 export function currentCliVersion(): string {
@@ -20,6 +20,7 @@ export function currentCliVersion(): string {
 async function attemptDecisionTrial(
   shard: Shard,
   prompt: string,
+  setupSkill: string,
   cliVersion: string,
   transcriptFile: string,
 ): Promise<Attempt> {
@@ -27,7 +28,9 @@ async function attemptDecisionTrial(
     agent: shard.agent,
     fixture: shard.fixture,
     skills: shard.skills,
+    start: shard.start,
     prompt,
+    setupSkill,
     cliVersion,
     transcriptFile,
   })
@@ -58,6 +61,8 @@ export async function runShard(input: {
 }): Promise<TrialResult[]> {
   const { mode, shard, variant, versions } = input
   const prompt = variant[shard.side].content
+  // The `plugin` state installs this side's prompt without this side's appended hint.
+  const setupSkill = variant[shard.side].skill ?? prompt
   await mkdir(path.join(input.outDir, 'transcripts'), { recursive: true })
   const secrets = [
     process.env.VERCEL_AI_GATEWAY_API_KEY ?? '',
@@ -71,6 +76,7 @@ export async function runShard(input: {
     agent: shard.agent,
     fixture: shard.fixture,
     skills: shard.skills,
+    ...(shard.start ? { start: shard.start } : {}),
   }
   const results = await Promise.all(
     shard.trials.map(async (trial): Promise<TrialResult> => {
@@ -98,7 +104,13 @@ export async function runShard(input: {
         console.log(`[start] ${label} attempt ${attempts}`)
         attempt =
           mode.name === 'decisions'
-            ? await attemptDecisionTrial(shard, prompt, versions.cliVersion, transcriptFile)
+            ? await attemptDecisionTrial(
+                shard,
+                prompt,
+                setupSkill,
+                versions.cliVersion,
+                transcriptFile,
+              )
             : await attemptLiveTrial({
                 shard: cell,
                 prompt,
@@ -124,7 +136,7 @@ export async function runShard(input: {
       }
       // A missing critical check counts as a failure.
       const checks = { ...done.checks }
-      for (const check of mode.criticalChecks) checks[check] = checks[check] === true
+      for (const check of criticalChecksFor(mode, cell)) checks[check] = checks[check] === true
       return { ...common, status: 'completed', checks, error: done.error }
     }),
   )

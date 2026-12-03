@@ -358,6 +358,28 @@ function cwdOf(pid) {
   }
 }
 
+function parentOf(pid) {
+  try {
+    if (existsSync(`/proc/${pid}/stat`)) {
+      // The command name in parentheses may hold spaces; the parent pid is the second field after it.
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
+    }
+    const ps = systemTool('ps')
+    if (!ps) return undefined
+    return Number(execFileSync(ps, ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim())
+  } catch {
+    return undefined
+  }
+}
+
+/** This process and every process that started it, such as the shell running `pkill -f …`. */
+function selfAndAncestors() {
+  const pids = new Set([process.pid])
+  for (let pid = process.ppid; pid > 1 && !pids.has(pid); pid = parentOf(pid) ?? 0) pids.add(pid)
+  return pids
+}
+
 const SIGNAL_FLAG = /^-(?:\d+|[A-Z]+|SIG[A-Z]+)$/
 
 function processControl(name, args) {
@@ -387,7 +409,9 @@ function processControl(name, args) {
     } catch {
       pids = []
     }
-    pids = pids.filter((pid) => pid !== process.pid && (cwdOf(pid) ?? '').startsWith(root))
+    // A shell's command line holds the pattern too; the caller never means to kill itself.
+    const self = selfAndAncestors()
+    pids = pids.filter((pid) => !self.has(pid) && (cwdOf(pid) ?? '').startsWith(root))
   }
   if (name === 'pgrep') {
     if (pids.length) out(pids.join('\n'))

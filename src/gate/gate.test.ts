@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { redact } from './agent-runs/redact'
 import { lintPrompt } from './lint/rules'
 import { MODES } from './modes'
 import {
   baselineKey,
   cellsToExtend,
+  criticalChecksFor,
   initialTrials,
   nightlyKey,
   verdictKey,
@@ -15,13 +18,14 @@ import {
   type TrialResult,
   type Versions,
 } from './plan'
-import { nightlyVariants, planPrompts, type PromptVariant } from './prompts'
+import { nightlyVariants, planPrompts, sha256, type PromptVariant } from './prompts'
 import {
   mergeScenarioFiles,
   parseScenarioFile,
   renderPrompt,
   suitePromptPath,
   trialPrompt,
+  withStartStates,
 } from './scenarios'
 import { checkOutcome, fisherLess, judgeCell, judgeGate, renderSummary } from './verdict'
 
@@ -120,6 +124,9 @@ describe('planPrompts', () => {
     expect(result.variants.map((v) => [v.pr.content, v.main.content])).toEqual([
       ['same\n\nHINT', 'same\n\nOLD HINT'],
     ])
+    // The `plugin` state's installed skill drops each side's own hint, so the old hint never
+    // stays behind in the base side's copy.
+    expect(result.variants.map((v) => [v.pr.skill, v.main.skill])).toEqual([['same', 'same']])
   })
 
   test('Docs: a synced shared prompt matching clerk/skills main is covered upstream', () => {
@@ -408,6 +415,157 @@ describe('verdict', () => {
     expect(summary).toContain('0/1 · 1/1 ⚠️')
     expect(summary).toContain('[PR](https://example.test/pr)')
     expect(summary).toContain('line 3: bad')
+  })
+})
+
+describe('start states', () => {
+  const callerFiles = ['skills.json', 'docs.json'].map((name) =>
+    parseScenarioFile(readFileSync(path.join(import.meta.dir, 'scenarios', name), 'utf8')),
+  )
+  const started = (file = scenarios, scope: 'full' | 'smoke' | 'nightly' = 'full') =>
+    planCells([variant], withStartStates(file, 'decisions', scope), scope).filter((c) => c.start)
+
+  test('per PR adds Claude Code in an empty directory in both start states', () => {
+    const cell = {
+      variant: 'v0',
+      agent: 'claude-code',
+      fixture: 'empty',
+      skills: 'approved',
+    } as const
+    expect(started()).toEqual([
+      { ...cell, scenario: 'mcp-only-approved-empty', start: 'mcp-only' },
+      { ...cell, scenario: 'plugin-approved-empty', start: 'plugin' },
+    ])
+    // The callers' scenario files parse and gain those two cases, after their own.
+    for (const file of callerFiles) {
+      const cells = planCells([variant], withStartStates(file, 'decisions', 'full'))
+      expect(cells).toHaveLength(12)
+      expect(cells.slice(0, 10).every((c) => !('start' in c))).toBe(true)
+      expect(cells.slice(10).map((c) => c.start)).toEqual(['mcp-only', 'plugin'])
+    }
+    expect(started(scenarios, 'smoke')).toEqual([])
+  })
+
+  test('nightly runs both start states for both agents and every project', () => {
+    const cells = started(scenarios, 'nightly')
+    expect(cells).toHaveLength(12)
+    expect(new Set(cells.map((c) => `${c.start}:${c.fixture}:${c.agent}`)).size).toBe(12)
+    expect(cells.every((c) => c.skills === 'approved')).toBe(true)
+  })
+
+  test('a scenario file adds its own start-state cases but cannot replace a built-in one', () => {
+    const file = (scenarios: object[]) =>
+      parseScenarioFile(
+        JSON.stringify({ suites: [{ prompt: '../SKILL.md', label: 'skill', scenarios }] }),
+      )
+    const own = file([
+      { id: 'plugin-mine', skills: 'approved', project: 'next15', start: 'plugin' },
+      { id: 'plain', skills: 'approved', project: 'next15', start: 'none' },
+    ])
+    expect(started(own).map((c) => c.scenario)).toEqual([
+      'plugin-mine',
+      'plugin-mine',
+      'mcp-only-approved-empty',
+      'plugin-approved-empty',
+    ])
+    // Reusing a built-in id, even one only the nightly run plans, fails in every mode and scope.
+    for (const id of ['mcp-only-approved-empty', 'plugin-approved-next16']) {
+      const weaker = file([{ id, skills: 'approved', project: 'next16', agents: [] }])
+      for (const mode of ['decisions', 'agent-runs'] as const) {
+        for (const scope of ['full', 'smoke', 'nightly'] as const) {
+          expect(() => withStartStates(weaker, mode, scope)).toThrow(
+            `"${id}" in suite "skill" uses the id of a built-in start-state case`,
+          )
+        }
+      }
+    }
+    // `start: none` plans like no start at all, so its keys match.
+    const plain = planCells([variant], own).find((c) => c.scenario === 'plain')!
+    expect('start' in plain).toBe(false)
+    const live = planCells([variant], withStartStates(own, 'agent-runs', 'nightly'), 'nightly')
+    expect(live.map((c) => c.scenario)).toEqual(['plain', 'plain'])
+  })
+
+  test('cases without a start state keep their keys; start states get their own', () => {
+    // The key formulas from before start states existed: stored baselines must still match.
+    const before = sha256(
+      JSON.stringify({
+        mode: 'decisions',
+        prompt: 'o',
+        agent: cell.agent,
+        fixture: cell.fixture,
+        skills: cell.skills,
+        agentVersion: versions.agentVersions[cell.agent],
+        model: versions.models[cell.agent],
+        cliVersion: versions.cliVersion,
+        harnessSha: versions.harnessSha,
+      }),
+    ).slice(0, 32)
+    expect(baselineKey(decisions, cell, 'o', versions)).toBe(before)
+    const nightlyBefore = sha256(
+      JSON.stringify({
+        nightly: 'decisions',
+        prompt: SKILL,
+        agent: cell.agent,
+        fixture: cell.fixture,
+        skills: cell.skills,
+      }),
+    ).slice(0, 32)
+    expect(nightlyKey(decisions, cell, SKILL)).toBe(nightlyBefore)
+    const keys = new Set(
+      [undefined, 'plugin', 'mcp-only'].map((start) =>
+        nightlyKey(decisions, { ...cell, ...(start ? { start } : {}) } as Cell, SKILL),
+      ),
+    )
+    expect(keys.size).toBe(3)
+    expect(baselineKey(decisions, { ...cell, start: 'plugin' }, 'o', versions)).not.toBe(before)
+  })
+
+  test('each start state adds its plugin check, judged and shown only for its cases', () => {
+    expect(criticalChecksFor(decisions, cell)).toEqual(decisions.criticalChecks)
+    const plugin = { start: 'plugin', skills: 'approved' } as const
+    expect(criticalChecksFor(decisions, plugin)).toContain('kept_installed_plugin')
+    expect(criticalChecksFor(agentRuns, plugin)).toEqual(agentRuns.criticalChecks)
+    // A user who declined skills isn't asked to install the plugin.
+    const declined = { start: 'mcp-only', skills: 'declined' } as const
+    expect(criticalChecksFor(decisions, declined)).toEqual(decisions.criticalChecks)
+    expect(criticalChecksFor(decisions, { ...declined, skills: 'approved' })).toContain(
+      'installed_plugin_first',
+    )
+    const mcp: Cell = { ...cell, scenario: 'mcp-only-approved-empty', start: 'mcp-only' }
+    const installs = { ...pass, installed_plugin_first: true }
+    const skips = { ...pass, installed_plugin_first: false }
+    const results = [
+      ...range(1, 12).map((n) => trial('main', n, { ...mcp, checks: installs })),
+      ...range(1, 12).map((n) => trial('pr', n, { ...mcp, checks: n <= 3 ? installs : skips })),
+    ]
+    const verdict = judgeGate(
+      decisions,
+      [cell, mcp],
+      [...results, trial('pr', 1), trial('main', 1)],
+    )
+    expect(verdict.outcome).toBe('regression')
+    expect(verdict.description).toContain('installed_plugin_first')
+    expect(cellsToExtend(decisions, [mcp], results, 'full')).toEqual([mcp])
+    // A skipped plugin install only extends start-state cases.
+    expect(cellsToExtend(decisions, [cell], [trial('pr', 1, { checks: skips })], 'full')).toEqual(
+      [],
+    )
+    const summary = renderSummary({
+      mode: decisions,
+      verdict,
+      variants: [variant],
+      prompts: { variants: [variant], unchanged: [], upstream: [], added: [], lint: [] },
+      versions,
+      headSha: 'b'.repeat(40),
+      mainSha: 'c'.repeat(40),
+      runUrl: '',
+      links: {},
+      reusedBaselines: 0,
+    })
+    expect(summary).toContain('| no acct cmds | plugin | Transcripts |')
+    expect(summary).toMatch(/approved-next15 \| Claude \|( 1\/1 · 1\/1 \|){6} — \|/)
+    expect(summary).toContain('3/12 · 12/12 ❌')
   })
 })
 

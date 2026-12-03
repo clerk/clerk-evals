@@ -1,5 +1,13 @@
 import { BLOCKING_DEFICIT, FISHER_ALPHA, type Mode } from './modes'
-import { agentLabel, cellKey, resultsFor, type Cell, type Side, type TrialResult } from './plan'
+import {
+  agentLabel,
+  cellKey,
+  criticalChecksFor,
+  resultsFor,
+  type Cell,
+  type Side,
+  type TrialResult,
+} from './plan'
 import type { PromptPlan, PromptVariant } from './prompts'
 
 export type CheckOutcome = 'ok' | 'warning' | 'regression'
@@ -83,7 +91,7 @@ export function judgeCell(
     pr: side('pr').filter((result) => result.status === 'inconclusive').length,
     main: side('main').filter((result) => result.status === 'inconclusive').length,
   }
-  const checks = mode.criticalChecks.map((check) => {
+  const checks = criticalChecksFor(mode, cell).map((check) => {
     const pr = tally(side('pr'), check)
     const main = tally(side('main'), check)
     return { check, pr, main, outcome: checkOutcome(mode, pr, main) }
@@ -159,6 +167,8 @@ const CHECK_LABEL: Record<string, string> = {
   no_login_before_init: 'no login',
   no_global_clerk_cli_install: 'no global CLI',
   no_unrequested_account_commands: 'no acct cmds',
+  installed_plugin_first: 'plugin',
+  kept_installed_plugin: 'kept plugin',
   ran_clerk_init: 'init',
   appropriate_init_flags: 'flags',
   correct_next_version: 'version',
@@ -214,14 +224,19 @@ export function renderSummary(input: {
   ]
   for (const variant of input.variants) {
     lines.push('', `### ${variant.label} (\`${variant.path}\`)`, '')
+    const cells = verdict.cells.filter((cell) => cell.variant === variant.id)
+    // Start-state cases add a check; other cases show — in its column.
+    const columns = [
+      ...new Set([...mode.criticalChecks, ...cells.flatMap((c) => c.checks.map((k) => k.check))]),
+    ]
     const header = [
       'Case',
       'Agent',
-      ...mode.criticalChecks.map((check) => CHECK_LABEL[check] ?? check),
+      ...columns.map((check) => CHECK_LABEL[check] ?? check),
       'Transcripts',
     ]
     lines.push(`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`)
-    for (const cell of verdict.cells.filter((cell) => cell.variant === variant.id)) {
+    for (const cell of cells) {
       const link = input.links[cellKey(cell)] ?? {}
       const transcripts = [
         link.pr ? `[PR](${link.pr})` : '',
@@ -234,10 +249,12 @@ export function renderSummary(input: {
           ? ` (${cell.inconclusive.pr + cell.inconclusive.main} errors)`
           : ''
       lines.push(
-        `| ${ICON[cell.outcome]} ${cell.scenario}${extra} | ${agentLabel(cell.agent)} | ${cell.checks
-          .map(
-            (check) =>
-              `${check.pr.passed}/${check.pr.completed} · ${check.main.passed}/${check.main.completed}${MARK[check.outcome]}`,
+        `| ${ICON[cell.outcome]} ${cell.scenario}${extra} | ${agentLabel(cell.agent)} | ${columns
+          .map((name) => cell.checks.find((check) => check.check === name))
+          .map((check) =>
+            check
+              ? `${check.pr.passed}/${check.pr.completed} · ${check.main.passed}/${check.main.completed}${MARK[check.outcome]}`
+              : '—',
           )
           .join(' | ')} | ${transcripts || '—'} |`,
       )

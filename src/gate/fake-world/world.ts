@@ -3,6 +3,8 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import type { AgentType } from '@/src/interfaces/agent'
+import { prepareAgentHome, writeClerkPlugin, type StartState } from './start-state'
 
 const FAKES_DIR = path.join(import.meta.dir, 'fakes')
 /**
@@ -65,6 +67,10 @@ export type World = {
   stubLog: string
   /** Stops the stub. */
   close: () => void
+  /** The stub's stand-in Clerk MCP server. */
+  mcpUrl: string
+  /** Seeds the agent's temp HOME with the start state; unset for `none`. */
+  prepareHome?: (home: string) => Promise<void>
   /** PATH for the agent: fakes first, then the host PATH without any directory holding a real Clerk tool. */
   path: string
   /**
@@ -113,7 +119,14 @@ async function startStub(node: string, bin: string): Promise<{ url: string; clos
   return { url: `http://127.0.0.1:${port}`, close: () => child.kill() }
 }
 
-export async function createWorld(input: { cliVersion: string }): Promise<World> {
+export async function createWorld(input: {
+  cliVersion: string
+  /** Defaults to `none`. Other states need `agent` and `setupSkill`. */
+  start?: StartState
+  agent?: AgentType
+  /** The skill under test, which the `plugin` state's Clerk plugin ships as `clerk-setup`. */
+  setupSkill?: string
+}): Promise<World> {
   const root = await mkdtemp(path.join(tmpdir(), 'clerk-fake-world-'))
   const bin = path.join(root, 'bin')
   const logDir = path.join(root, 'log')
@@ -148,12 +161,28 @@ export async function createWorld(input: { cliVersion: string }): Promise<World>
     }),
   )
   const stub = await startStub(node, bin)
+  const mcpUrl = `${stub.url}/mcp`
+  const start = input.start ?? 'none'
+  let prepareHome: World['prepareHome']
+  if (start !== 'none') {
+    const agent = input.agent
+    if (!agent) throw new Error(`The ${start} start state needs an agent`)
+    const pluginDir = path.join(root, 'clerk-plugin')
+    await writeClerkPlugin(pluginDir, mcpUrl, input.setupSkill ?? '')
+    // The fake `plugins list` reports what `plugins add` installed.
+    if (start === 'plugin') {
+      await writeFile(path.join(logDir, 'plugins-installed.json'), JSON.stringify([agent]))
+    }
+    prepareHome = (home) => prepareAgentHome({ agent, start, home, mcpUrl, pluginDir })
+  }
   return {
     root,
     bin,
     log,
     stubLog,
     close: stub.close,
+    mcpUrl,
+    prepareHome,
     claudeSettings:
       process.env.CLERK_GATE_CLAUDE_SANDBOX !== '1'
         ? undefined
@@ -173,7 +202,7 @@ export async function createWorld(input: { cliVersion: string }): Promise<World>
       CLERK_PLATFORM_API_URL: stub.url,
       CLERK_OAUTH_BASE_URL: stub.url,
       CLERK_DASHBOARD_URL: stub.url,
-      CLERK_MCP_URL: `${stub.url}/mcp`,
+      CLERK_MCP_URL: mcpUrl,
       CLERK_TELEMETRY_URL: `${stub.url}/telemetry`,
       npm_config_offline: 'true',
       npm_config_cache: npmCache,
@@ -232,10 +261,12 @@ export function readCalls(log: string): Call[] {
 
 export type StubRequest = {
   time: number
-  kind: 'api' | 'proxy'
+  kind: 'api' | 'mcp' | 'proxy'
   method: string
   url: string
   framework?: string
+  /** The first 300 characters of the request body. */
+  body?: string
 }
 
 export function readStubRequests(stubLog: string): StubRequest[] {

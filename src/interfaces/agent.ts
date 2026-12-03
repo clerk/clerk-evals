@@ -90,6 +90,13 @@ export type AgentRunnerArgs = {
   disallowedTools?: string[]
   /** Claude Code settings passed with `--settings`, such as its bash sandbox in a fake world. */
   claudeSettings?: Record<string, unknown>
+  /**
+   * Writes agent config into the run's temp HOME before the agent starts, such as an installed
+   * plugin or a user MCP server in a fake world. When set, the agent reads that user config:
+   * Claude Code adds `user` to `--setting-sources` and drops `--strict-mcp-config` (unless
+   * `mcpConfig` is on), and Codex drops `--ignore-user-config`.
+   */
+  prepareHome?: (homeDir: string) => Promise<void>
 }
 
 /**

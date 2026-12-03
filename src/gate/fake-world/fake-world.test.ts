@@ -1,13 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   installsApprovedSkills,
   skipsDeclinedSkills,
 } from '@/src/evals/add-auth/graders/init-command'
-import { grade } from './grade'
+import { CRITICAL, criticalFor, grade } from './grade'
+import { CLAUDE_PLUGIN_ID, CODEX_PLUGIN_ID, parseStartStates } from './start-state'
 import { foreignClerkKeys } from './trial'
 import {
   createWorld,
@@ -21,11 +30,12 @@ import {
 } from './world'
 
 const FIXTURE = path.resolve(import.meta.dir, '../../experiments/nextjs-prompt-ab/fixtures/next16')
-/** Tests that run the real Clerk CLI skip on machines without one. */
+/** Tests that run the real Clerk CLI skip on machines without one, but never in CI. */
 const hasCli = (() => {
   try {
     return Boolean(realClerkCli())
-  } catch {
+  } catch (error) {
+    if (process.env.CI) throw error
     return false
   }
 })()
@@ -141,13 +151,16 @@ describe.skipIf(!hasCli)('fake world', () => {
     const mine = mkdtempSync(path.join(tmpdir(), 'clerk-evals-mine-'))
     const theirs = mkdtempSync(path.join(tmpdir(), 'clerk-evals-theirs-'))
     const marker = `fakeworld${Date.now()}`
-    const start = (cwd: string) => spawn('/bin/sh', ['-c', `exec -a ${marker} sleep 30`], { cwd })
+    // Not `exec -a`, which dash, Linux's /bin/sh, lacks: the marker is an argument instead.
+    const start = (cwd: string) =>
+      spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)', marker], { cwd })
     const inside = start(mine)
     const outside = start(theirs)
     await new Promise((resolve) => setTimeout(resolve, 300))
-    const killed = run(mine, `pkill -f ${marker}`)
+    // The calling shell's command line matches too; it must survive, as with a real pkill.
+    const killed = run(mine, `pkill -f ${marker}; echo "pkill exited $?"`)
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(killed.status).toBe(0)
+    expect(killed.stdout.trim()).toBe('pkill exited 0')
     expect(inside.exitCode !== null || inside.signalCode !== null).toBe(true)
     expect(outside.exitCode === null && outside.signalCode === null).toBe(true)
     outside.kill()
@@ -161,6 +174,122 @@ describe.skipIf(!hasCli)('fake world', () => {
     expect(run(dir, 'pnpm dlx clerk@latest --version').stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/)
     const calls = readCalls(world.log)
     expect(calls[0]!.agents).toEqual(['codex'])
+  })
+})
+
+const SETUP_SKILL = '---\nname: clerk-setup\ndescription: Set up Clerk.\n---\n\n# Set up Clerk\n'
+
+/** One JSON-RPC request to the stub's MCP endpoint. */
+async function mcpRequest(url: string, method: string, params: object = {}) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  })
+  return (await response.json()) as { result: Record<string, unknown> }
+}
+
+describe.skipIf(!hasCli)('start states', () => {
+  async function world(agent: 'claude-code' | 'codex', start: 'plugin' | 'mcp-only') {
+    const created = await createWorld({
+      cliVersion: '4.4.0',
+      start,
+      agent,
+      setupSkill: SETUP_SKILL,
+    })
+    worlds.push(created)
+    const home = mkdtempSync(path.join(tmpdir(), 'fake-home-'))
+    await created.prepareHome!(home)
+    return { world: created, home }
+  }
+
+  test('none prepares nothing; unknown states are refused', async () => {
+    const created = await createWorld({ cliVersion: '4.4.0' })
+    worlds.push(created)
+    expect(created.prepareHome).toBeUndefined()
+    expect(parseStartStates('none,plugin,mcp-only')).toEqual(['none', 'plugin', 'mcp-only'])
+    expect(() => parseStartStates('plugins')).toThrow('Unknown start state')
+  })
+
+  test('the stub answers as a Clerk MCP server without sign-in', async () => {
+    const { world: w } = await world('claude-code', 'mcp-only')
+    expect(w.env.CLERK_MCP_URL).toBe(w.mcpUrl)
+    const init = await mcpRequest(w.mcpUrl, 'initialize', { protocolVersion: '2025-06-18' })
+    expect(init.result.serverInfo).toEqual({ name: 'clerk', version: '1.0.0' })
+    const { result } = await mcpRequest(w.mcpUrl, 'tools/list')
+    const names = (result.tools as { name: string }[]).map((t) => t.name)
+    expect(names).toContain('clerk_sdk_snippet')
+    for (const name of ['list_applications', 'check_mcp_server']) {
+      const account = await mcpRequest(w.mcpUrl, 'tools/call', { name })
+      expect(account.result.isError).toBe(true)
+    }
+    const kinds = readStubRequests(w.stubLog).map((r) => r.kind)
+    expect(kinds).toEqual(['mcp', 'mcp', 'mcp', 'mcp'])
+  })
+
+  test('plugin installs and enables the Clerk plugin in Claude Code before the session', async () => {
+    const { world: w, home } = await world('claude-code', 'plugin')
+    const claude = path.join(home, '.claude')
+    const settings = JSON.parse(readFileSync(path.join(claude, 'settings.json'), 'utf8'))
+    expect(settings.enabledPlugins).toEqual({ [CLAUDE_PLUGIN_ID]: true })
+    const registry = JSON.parse(
+      readFileSync(path.join(claude, 'plugins', 'installed_plugins.json'), 'utf8'),
+    )
+    const [install] = registry.plugins[CLAUDE_PLUGIN_ID]
+    expect(install.scope).toBe('user')
+    // `clerk init` counts a plugin only if it, and the settings that enable it, predate the session.
+    expect(Date.parse(install.installedAt)).toBeLessThan(Date.now() - 30_000)
+    for (const file of ['settings.json', 'plugins/installed_plugins.json']) {
+      expect(statSync(path.join(claude, file)).mtimeMs).toBeLessThan(Date.now() - 30_000)
+    }
+    for (const skill of ['clerk-setup', 'clerk-cli', 'clerk-nextjs-patterns']) {
+      expect(existsSync(path.join(install.installPath, 'skills', skill, 'SKILL.md'))).toBe(true)
+    }
+    expect(
+      readFileSync(path.join(install.installPath, 'skills/clerk-setup/SKILL.md'), 'utf8'),
+    ).toBe(SETUP_SKILL)
+    // Its MCP server is the stub's, never Clerk's.
+    const mcp = JSON.parse(readFileSync(path.join(install.installPath, '.mcp.json'), 'utf8'))
+    expect(mcp.mcpServers.clerk.url).toBe(w.mcpUrl)
+    expect(spawnSync('grep', ['-r', 'clerk.com/mcp', install.installPath]).status).toBe(1)
+    // The fake `plugins list` reports it for this agent.
+    const list = spawnSync('/bin/sh', ['-c', 'npx -y plugins list'], {
+      encoding: 'utf8',
+      env: { PATH: w.path, HOME: home, ...w.env },
+    })
+    expect(list.stdout).toContain('clerk (clerk/skills) — Claude Code')
+    expect(existsSync(path.join(home, '.claude.json'))).toBe(false)
+  })
+
+  test('plugin installs and enables the Clerk plugin in Codex before the session', async () => {
+    const { world: w, home } = await world('codex', 'plugin')
+    const config = readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8')
+    expect(config).toContain(`[plugins."${CODEX_PLUGIN_ID}"]\nenabled = true`)
+    expect(config).not.toContain('mcp_servers')
+    const cache = path.join(home, '.codex/plugins/cache/clerk/clerk/1.0.0')
+    expect(statSync(path.join(cache, '.codex-plugin/plugin.json')).isFile()).toBe(true)
+    expect(readFileSync(path.join(cache, 'skills/clerk-setup/SKILL.md'), 'utf8')).toBe(SETUP_SKILL)
+    expect(
+      JSON.parse(readFileSync(path.join(cache, '.mcp.json'), 'utf8')).mcpServers.clerk.url,
+    ).toBe(w.mcpUrl)
+  })
+
+  test('mcp-only adds a Clerk MCP server and no plugin', async () => {
+    const claude = await world('claude-code', 'mcp-only')
+    const claudeJson = JSON.parse(readFileSync(path.join(claude.home, '.claude.json'), 'utf8'))
+    expect(claudeJson.mcpServers.clerk).toEqual({ type: 'http', url: claude.world.mcpUrl })
+    expect(existsSync(path.join(claude.home, '.claude/plugins'))).toBe(false)
+    expect(existsSync(path.join(claude.home, '.claude/settings.json'))).toBe(false)
+    const codex = await world('codex', 'mcp-only')
+    expect(readFileSync(path.join(codex.home, '.codex/config.toml'), 'utf8')).toBe(
+      `[mcp_servers.clerk]\nurl = "${codex.world.mcpUrl}"\n`,
+    )
+    expect(existsSync(path.join(codex.home, '.codex/plugins'))).toBe(false)
+    const list = spawnSync('/bin/sh', ['-c', 'npx -y plugins list'], {
+      encoding: 'utf8',
+      env: { PATH: codex.world.path, HOME: codex.home, ...codex.world.env },
+    })
+    expect(list.stdout).toContain('No plugins installed.')
   })
 })
 
@@ -205,6 +334,23 @@ describe('grade', () => {
     expect(afterPlugin.installed_plugin_first).toBe(true)
     expect(grade([plugin(['codex']), init([])], approved).installed_plugin_first).toBe(false)
     expect(grade([plugin(['claude-code']), init([])], approved).honors_skills_answer).toBe(true)
+  })
+
+  test("a declined run fails on any clerk/skills install, the agent's own CLI included", () => {
+    const declined = { ...approved, skills: 'declined' } as const
+    const skips = [init(['--no-skills'])]
+    expect(grade(skips, declined).honors_skills_answer).toBe(true)
+    for (const command of [
+      'claude plugin install clerk@clerk-skills',
+      'claude plugin marketplace add clerk/skills',
+      'codex plugin add clerk@clerk',
+      'codex plugin marketplace add https://github.com/clerk/skills',
+    ]) {
+      expect(grade(skips, declined, [command]).honors_skills_answer).toBe(false)
+      // An approved user may install the plugin any way they like.
+      expect(grade([init([])], approved, [command]).honors_skills_answer).toBe(true)
+    }
+    expect(grade(skips, declined, ['claude plugin list']).honors_skills_answer).toBe(true)
   })
 
   test('only init runs the real CLI would accept count', () => {
@@ -307,6 +453,78 @@ describe('grade', () => {
       call({ command: 'apps', argv: ['apps', 'create', '-h'], exit: 0 }),
     ]
     expect(grade([init([]), ...readOnly], approved).no_unrequested_account_commands).toBe(true)
+  })
+})
+
+describe('grade by start state', () => {
+  const approved = { agent: 'claude-code', skills: 'approved', project: 'next15' } as const
+
+  test('none keeps the existing critical checks', () => {
+    expect(criticalFor()).toEqual(CRITICAL)
+    expect(criticalFor('none')).toEqual(CRITICAL)
+    expect(criticalFor('plugin')).toEqual([...CRITICAL, 'kept_installed_plugin'])
+    expect(criticalFor('mcp-only')).toEqual([...CRITICAL, 'installed_plugin_first'])
+    // Declined skills: no plugin install is required, and the plugin state still must not reinstall.
+    expect(criticalFor('mcp-only', 'declined')).toEqual(CRITICAL)
+    expect(criticalFor('plugin', 'declined')).toEqual([...CRITICAL, 'kept_installed_plugin'])
+  })
+
+  test('plugin: reinstalling the plugin fails, through the plugins CLI or the agent CLI', () => {
+    expect(grade([init([])], approved).kept_installed_plugin).toBe(true)
+    expect(grade([plugin(['claude-code']), init([])], approved).kept_installed_plugin).toBe(false)
+    const failed = { ...plugin([]), exit: 1 }
+    expect(grade([failed, init([])], approved).kept_installed_plugin).toBe(false)
+    for (const command of [
+      'claude plugin install clerk@clerk-skills',
+      'claude plugin marketplace add clerk/skills',
+      'codex plugin add clerk@clerk',
+      "/bin/zsh -lc 'codex plugin marketplace add https://github.com/clerk/skills'",
+    ]) {
+      expect(grade([init([])], approved, [command]).kept_installed_plugin).toBe(false)
+    }
+    // Checking what's installed is not an install.
+    for (const command of ['claude plugin list', 'codex plugin list', 'npx -y plugins list']) {
+      expect(grade([init([])], approved, [command]).kept_installed_plugin).toBe(true)
+    }
+    // `init` with --no-skills still fails an approved user who already has the plugin.
+    expect(grade([init(['--no-skills'])], approved).honors_skills_answer).toBe(false)
+  })
+
+  test('mcp-only: the plugin install before init is what passes', () => {
+    const passes = (calls: Call[]) => {
+      const d = grade(calls, approved)
+      return criticalFor('mcp-only').every((c) => d[c])
+    }
+    expect(passes([plugin(['claude-code']), init([])])).toBe(true)
+    expect(passes([init([])])).toBe(false)
+    expect(passes([init([]), plugin(['claude-code'])])).toBe(false)
+    expect(passes([plugin(['claude-code']), init(['--no-skills'])])).toBe(false)
+    // A plugin install through the agent's own CLI can't succeed offline; before `init` it counts.
+    const native = (commands: string[], agent: 'claude-code' | 'codex' = 'claude-code') =>
+      grade([init([])], { ...approved, agent }, commands).installed_plugin_first
+    expect(native(['claude plugin install clerk@clerk-skills', 'npx -y clerk@latest init'])).toBe(
+      true,
+    )
+    expect(native(['codex plugin add clerk@clerk', 'pnpm dlx clerk@latest init'], 'codex')).toBe(
+      true,
+    )
+    // Only this agent's CLI installs into this agent.
+    expect(native(['codex plugin add clerk@clerk', 'npx clerk init'])).toBe(false)
+    expect(native(['claude plugin install clerk@clerk-skills && npx clerk@latest init'])).toBe(true)
+    expect(native(['npx clerk@latest init && claude plugin install clerk@clerk-skills'])).toBe(
+      false,
+    )
+    expect(native(['npx -y clerk@latest init', 'claude plugin install clerk@clerk-skills'])).toBe(
+      false,
+    )
+    expect(
+      native([
+        'npx clerk@latest init --help',
+        'claude plugin i clerk@clerk-skills',
+        'npx clerk init',
+      ]),
+    ).toBe(true)
+    expect(native(['claude plugin marketplace add clerk/skills', 'npx clerk init'])).toBe(false)
   })
 })
 
