@@ -50,9 +50,9 @@ The same scenarios and engine with real apps: hidden `next build` tests, the A/B
 
 ## How it runs
 
-Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` with `gate: decisions` on `pull_request_target` (opened, ready for review, synchronize, reopened). There's no label.
+Callers in clerk/skills and clerk/clerk run `.github/workflows/prompt-gate.yml` with `gate: decisions` when a PR is opened, marked ready for review, gets a new commit, or is reopened. There's no label. clerk/skills uses `pull_request`, because GitHub blocks `pull_request_target` on public repositories by default (since December 2, 2026). clerk/clerk is private and uses `pull_request_target`.
 
-**Fork PRs need a maintainer.** The agents follow the PR's prompt text while holding the gateway credential, so a hostile prompt could tell them to send it out. Fork PRs never start trials on their own: they get a pending "Fork PR: a maintainer must run the decision tests" status (or reuse a verdict for identical content). To run them, a maintainer reads the prompt diff, opens the caller repository's Actions tab, picks **Prompt gate → Run workflow**, and enters the PR number and the full head commit SHA they reviewed. If the PR has a newer commit, the run fails, so review the new commits and dispatch again.
+**Fork PRs need a maintainer.** The agents follow the PR's prompt text while holding the gateway credential, so a hostile prompt could tell them to send it out. Fork PRs never start trials on their own. Under `pull_request_target` they get a pending "Fork PR: a maintainer must run the decision tests" status (or reuse a verdict for identical content). Under `pull_request` their token is read-only, so they get no status at all, even when no prompt changed; once the check is required, every fork PR needs a maintainer run. The run's summary says so. To run them, a maintainer reads the prompt diff, opens the caller repository's Actions tab, picks **Prompt gate → Run workflow**, and enters the PR number and the full head commit SHA they reviewed. If the PR has a newer commit, the run fails, so review the new commits and dispatch again.
 
 **Egress in the fake world.** The fakes are local, so the agents' shell commands need no network:
 
