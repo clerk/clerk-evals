@@ -179,14 +179,14 @@ If yes, run `/publish-leaderboard` to export, copy to the docs repo, and optiona
 | `OPENAI_API_KEY`          | GPT models        | -                           |
 | `GOOGLE_API_KEY`          | Gemini models     | -                           |
 | `V0_API_KEY`              | Vercel models     | -                           |
-| `MCP_SERVER_URL_OVERRIDE` | Local MCP testing | `https://mcp.clerk.dev/mcp` |
+| `MCP_SERVER_URL_OVERRIDE` | Local MCP testing | `https://mcp.clerk.com/mcp` |
 | `BRAINTRUST_API_KEY`      | Braintrust export | _(optional)_                |
 
 ## Gotchas
 
 - Model names are NOT labels: use `claude-opus-4-6` not `Claude Opus 4.6`
 - `--eval` does substring matching: `auth` matches both `auth/protect` and `auth/routes`
-- MCP mode connects to `mcp.clerk.dev` by default — use `MCP_SERVER_URL_OVERRIDE` for local
+- MCP mode connects to `mcp.clerk.com` by default — use `MCP_SERVER_URL_OVERRIDE` for local
 - Skills mode looks for skills at `../skills/skills` relative to cwd — override with `--skills-path`
 - `--debug` creates artifacts in `debug-runs/` — useful for investigating grader failures
 - The SQLite DB (`evals.db`) accumulates all runs. Use `bun export-from-db.ts` to extract latest averages

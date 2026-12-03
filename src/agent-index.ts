@@ -45,7 +45,7 @@ function resolveAgentPath(agentType: AgentType): string | undefined {
   }
 }
 
-const DEFAULT_MCP_URL = 'https://mcp.clerk.dev/mcp'
+const DEFAULT_MCP_URL = 'https://mcp.clerk.com/mcp'
 
 // CLI argument parsing using util.parseArgs
 const { values } = parseArgs({

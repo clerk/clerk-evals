@@ -72,7 +72,7 @@ bun start [options]
 
 | Flag                     | Description                                                  |
 | ------------------------ | ------------------------------------------------------------ |
-| `--mcp`                  | Enable MCP tools (uses mcp.clerk.dev by default)             |
+| `--mcp`                  | Enable MCP tools (uses mcp.clerk.com by default)             |
 | `--skills`               | Enable skills tools (loads from `../skills/skills/`)         |
 | `--model "grok-4.6"`     | Select an exact model; explicit selection can use old models |
 | `--models "id1,id2"`     | Select models by native ID in the given order                |

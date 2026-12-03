@@ -11,7 +11,7 @@ import { estimateCost } from '@/src/runners/shared'
 import { getEvalTaskTimeoutMs } from '@/src/runners/timeout'
 import { formatError } from '@/src/utils/error'
 
-const DEFAULT_MCP_URL = 'https://mcp.clerk.dev/mcp'
+const DEFAULT_MCP_URL = 'https://mcp.clerk.com/mcp'
 const SUPPORTED_MODES = ['baseline', 'mcp', 'skills', 'skills-mcp'] as const
 type Mode = (typeof SUPPORTED_MODES)[number]
 
