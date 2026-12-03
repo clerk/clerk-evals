@@ -224,8 +224,15 @@ jobs:
           set -euo pipefail
           if [[ -n "$CLI_VERSION" ]]; then
             [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid cli-version: $CLI_VERSION" >&2; exit 1; }
-            # Fails if the registry doesn't have that version yet.
-            cli="$(npm view "clerk@$CLI_VERSION" version --prefer-online)"
+            # A release dispatch can arrive before npm serves the version, so wait up to 10 minutes.
+            for attempt in $(seq 1 20); do
+              if cli="$(npm view "clerk@$CLI_VERSION" version --prefer-online 2>/dev/null)" && [[ -n "$cli" ]]; then
+                break
+              fi
+              [[ "$attempt" -lt 20 ]] || { echo "npm doesn't serve clerk@$CLI_VERSION after 10 minutes" >&2; exit 1; }
+              echo "npm doesn't serve clerk@$CLI_VERSION yet; retrying in 30 seconds ($attempt/20)"
+              sleep 30
+            done
           else
             cli="$(npm view clerk@latest version --prefer-online)"
           fi
