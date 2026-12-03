@@ -1,7 +1,7 @@
 # Pre-merge gate for Clerk's agent setup prompts; see src/gate/README.md.
 #
-# PR mode (clerk/skills and clerk/clerk call it from `pull_request_target`): posts a commit
-# status on the PR's head commit. With `gate: decisions` (tier 1, the required check) it lints
+# PR mode (clerk/skills calls it from `pull_request`, clerk/clerk from `pull_request_target`):
+# posts a commit status on the PR's head commit. With `gate: decisions` (tier 1, the required check) it lints
 # the covered prompts and, when a prompt's text changed, runs the real Claude Code and Codex CLIs
 # on the PR's prompt and the base branch's in a fake world that creates no Clerk apps. Drafts
 # wait as pending until they're ready for review. A verdict is reused for any later commit with
@@ -10,7 +10,8 @@
 # Fork PRs never run automatically: the agents follow the PR's prompt text while holding the
 # gateway credential, so a hostile prompt could try to send it out. They wait as pending until a
 # maintainer reads the prompt diff and dispatches the caller's workflow with the PR number and
-# the head commit they reviewed (`maintainer-run`).
+# the head commit they reviewed (`maintainer-run`). Under `pull_request`, a fork PR's token is
+# read-only, so it can't post even that pending status; the run says so in its summary instead.
 #
 # Nightly mode (`scope: nightly`, from prompt-gate-nightly.yml): tests the target repository's
 # main prompts alone and compares them with the previous night, so agent or CLI upgrades that no
@@ -96,6 +97,7 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' && steps.pr.outputs.fork_wait != 'true' }}
+      can_post: ${{ steps.pr.outputs.can_post }}
       matrix: ${{ steps.plan.outputs.matrix }}
       verdict_key: ${{ steps.plan.outputs.verdict_key }}
       repo: ${{ steps.pr.outputs.repo }}
@@ -114,6 +116,7 @@ jobs:
           INPUT_REPO: ${{ inputs.target-repo }}
           INPUT_PR: ${{ inputs.pr-number }}
           EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_NAME: ${{ github.event_name }}
           SCOPE: ${{ inputs.scope }}
           MAINTAINER_RUN: ${{ inputs.maintainer-run }}
           REVIEWED_SHA: ${{ inputs.reviewed-head-sha }}
@@ -163,7 +166,11 @@ jobs:
             echo 'state=pending' >> "$GITHUB_OUTPUT"
             echo 'description=Draft: decision tests run when the PR is ready for review' >> "$GITHUB_OUTPUT"
           fi
+          # A fork PR's `pull_request` token is read-only: it can't post statuses or comments.
+          can_post=true
+          if [[ "$EVENT_NAME" == 'pull_request' && "$head_repo" != "$repo" ]]; then can_post=false; fi
           {
+            echo "can_post=$can_post"
             echo "covered=$covered"
             echo "repo=$repo"
             echo "number=$number"
@@ -301,7 +308,7 @@ jobs:
           echo "Reusing verdict $KEY from artifact $id"
 
       - name: Post the commit status
-        if: inputs.post-results && inputs.scope != 'nightly'
+        if: inputs.post-results && inputs.scope != 'nightly' && steps.pr.outputs.can_post != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ steps.pr.outputs.repo }}
@@ -327,8 +334,12 @@ jobs:
         env:
           DECISION: ${{ steps.reuse.outputs.reused == 'true' && 'reused' || (steps.pr.outputs.fork_wait == 'true' && steps.plan.outputs.decision == 'run' && 'fork PR waits for a maintainer') || steps.plan.outputs.decision || 'skip' }}
           DESCRIPTION: ${{ steps.reuse.outputs.description || steps.plan.outputs.description || steps.pr.outputs.description }}
+          READ_ONLY: ${{ steps.pr.outputs.can_post == 'false' }}
         run: |
           printf '## %s\n\n- Decision: %s\n- %s\n' "$STATUS_CONTEXT" "$DECISION" "$DESCRIPTION" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$READ_ONLY" == 'true' ]]; then
+            echo "- Not posted: a fork PR's \`pull_request\` token is read-only. A maintainer reads the prompt diff, then runs this workflow from the Actions tab with the PR number and head commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload the plan
         if: steps.plan.outputs.decision == 'run' && steps.reuse.outputs.reused != 'true' && steps.pr.outputs.fork_wait != 'true'
         uses: actions/upload-artifact@v4
@@ -528,7 +539,7 @@ jobs:
           path: ${{ runner.temp }}/decision/verdict.json
           retention-days: 30
       - name: Comment on the PR
-        if: inputs.post-results && inputs.scope != 'nightly'
+        if: inputs.post-results && inputs.scope != 'nightly' && needs.prepare.outputs.can_post != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ needs.prepare.outputs.repo }}
@@ -544,7 +555,7 @@ jobs:
             gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$body" --silent
           fi
       - name: Post the commit status
-        if: inputs.post-results && inputs.scope != 'nightly'
+        if: inputs.post-results && inputs.scope != 'nightly' && needs.prepare.outputs.can_post != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ needs.prepare.outputs.repo }}
@@ -566,7 +577,7 @@ jobs:
   # Leave an error, not a stale "pending", when the check itself breaks.
   report-error:
     needs: [prepare, decide]
-    if: always() && inputs.post-results && inputs.scope != 'nightly' && needs.prepare.outputs.head_sha != '' && (needs.prepare.result == 'failure' || (needs.prepare.outputs.run == 'true' && needs.decide.result != 'success'))
+    if: always() && inputs.post-results && inputs.scope != 'nightly' && needs.prepare.outputs.head_sha != '' && needs.prepare.outputs.can_post != 'false' && (needs.prepare.result == 'failure' || (needs.prepare.outputs.run == 'true' && needs.decide.result != 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
