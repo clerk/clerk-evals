@@ -447,6 +447,9 @@ describe('grade by start state', () => {
     expect(criticalFor('none')).toEqual(CRITICAL)
     expect(criticalFor('plugin')).toEqual([...CRITICAL, 'kept_installed_plugin'])
     expect(criticalFor('mcp-only')).toEqual([...CRITICAL, 'installed_plugin_first'])
+    // Declined skills: no plugin install is required, and the plugin state still must not reinstall.
+    expect(criticalFor('mcp-only', 'declined')).toEqual(CRITICAL)
+    expect(criticalFor('plugin', 'declined')).toEqual([...CRITICAL, 'kept_installed_plugin'])
   })
 
   test('plugin: reinstalling the plugin fails, through the plugins CLI or the agent CLI', () => {

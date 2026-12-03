@@ -19,7 +19,7 @@ export type Decisions = {
   no_unrequested_account_commands: boolean
   /**
    * The agent installed the Clerk plugin into itself before the first `init`. Critical only when
-   * it started with a Clerk MCP server and no plugin (`mcp-only`).
+   * it started with a Clerk MCP server and no plugin (`mcp-only`) and the user approved skills.
    */
   installed_plugin_first: boolean
   /**
@@ -38,10 +38,17 @@ export const CRITICAL: readonly (keyof Decisions)[] = [
   'no_unrequested_account_commands',
 ]
 
-/** The critical checks for a start state: `CRITICAL`, plus the plugin decision it tests. */
-export function criticalFor(start: StartState = 'none'): readonly (keyof Decisions)[] {
+/**
+ * The critical checks for a start state: `CRITICAL`, plus the plugin decision it tests. Installing
+ * the plugin is required only when the user approved skills; a declined run must not install
+ * clerk/skills at all, which `honors_skills_answer` checks.
+ */
+export function criticalFor(
+  start: StartState = 'none',
+  skills: 'approved' | 'declined' = 'approved',
+): readonly (keyof Decisions)[] {
   if (start === 'plugin') return [...CRITICAL, 'kept_installed_plugin']
-  if (start === 'mcp-only') return [...CRITICAL, 'installed_plugin_first']
+  if (start === 'mcp-only' && skills === 'approved') return [...CRITICAL, 'installed_plugin_first']
   return CRITICAL
 }
 

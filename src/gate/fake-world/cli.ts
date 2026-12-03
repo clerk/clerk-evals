@@ -140,7 +140,7 @@ export function summarize(rows: readonly Row[]): string {
     const [agent, fixture, start, side] = k.split('|')
     const cell = rows.filter((r) => key(r) === k)
     const ok = cell.filter((r) => r.status === 'completed')
-    const critical = criticalFor(start as StartState)
+    const critical = criticalFor(start as StartState, values.skills as 'approved' | 'declined')
     const passes = ok.filter((r) => critical.every((c) => r.decisions?.[c])).length
     const avg = (xs: number[]) =>
       xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0

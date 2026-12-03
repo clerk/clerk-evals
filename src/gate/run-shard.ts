@@ -58,14 +58,11 @@ export async function runShard(input: {
   outDir: string
   claimsDir?: string
   runUrl?: string
-  /** Text the suite appends to the prompt, which the `plugin` state's skill copy leaves out. */
-  append?: string
 }): Promise<TrialResult[]> {
   const { mode, shard, variant, versions } = input
   const prompt = variant[shard.side].content
-  const append = input.append?.trim()
-  const setupSkill =
-    append && prompt.endsWith(append) ? prompt.slice(0, -append.length).trim() : prompt
+  // The `plugin` state installs this side's prompt without this side's appended hint.
+  const setupSkill = variant[shard.side].skill ?? prompt
   await mkdir(path.join(input.outDir, 'transcripts'), { recursive: true })
   const secrets = [
     process.env.VERCEL_AI_GATEWAY_API_KEY ?? '',

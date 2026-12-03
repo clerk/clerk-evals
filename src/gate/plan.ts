@@ -20,8 +20,11 @@ export type Cell = {
 }
 
 /** The critical checks for a cell: the mode's, plus its start state's in the decision tests. */
-export function criticalChecksFor(mode: Mode, cell: Pick<Cell, 'start'>): readonly string[] {
-  return mode.name === 'decisions' ? criticalFor(cell.start) : mode.criticalChecks
+export function criticalChecksFor(
+  mode: Mode,
+  cell: Pick<Cell, 'start' | 'skills'>,
+): readonly string[] {
+  return mode.name === 'decisions' ? criticalFor(cell.start, cell.skills) : mode.criticalChecks
 }
 
 /** A cell's start state as a key field, absent for `none` so existing keys don't change. */

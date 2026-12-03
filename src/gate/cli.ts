@@ -313,7 +313,6 @@ async function runShardCommand(): Promise<void> {
     outDir: out,
     claimsDir: values['claims-dir'] ? path.resolve(values['claims-dir']) : undefined,
     runUrl: currentRunUrl(),
-    append: plan.scenarios.suites[variant.suite]?.append,
   })
   await mkdir(path.join(out, 'results'), { recursive: true })
   await writeFile(path.join(out, 'results', `${shard.id}.json`), JSON.stringify(results, null, 2))

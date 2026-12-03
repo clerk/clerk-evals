@@ -124,6 +124,9 @@ describe('planPrompts', () => {
     expect(result.variants.map((v) => [v.pr.content, v.main.content])).toEqual([
       ['same\n\nHINT', 'same\n\nOLD HINT'],
     ])
+    // The `plugin` state's installed skill drops each side's own hint, so the old hint never
+    // stays behind in the base side's copy.
+    expect(result.variants.map((v) => [v.pr.skill, v.main.skill])).toEqual([['same', 'same']])
   })
 
   test('Docs: a synced shared prompt matching clerk/skills main is covered upstream', () => {
@@ -520,8 +523,15 @@ describe('start states', () => {
 
   test('each start state adds its plugin check, judged and shown only for its cases', () => {
     expect(criticalChecksFor(decisions, cell)).toEqual(decisions.criticalChecks)
-    expect(criticalChecksFor(decisions, { start: 'plugin' })).toContain('kept_installed_plugin')
-    expect(criticalChecksFor(agentRuns, { start: 'plugin' })).toEqual(agentRuns.criticalChecks)
+    const plugin = { start: 'plugin', skills: 'approved' } as const
+    expect(criticalChecksFor(decisions, plugin)).toContain('kept_installed_plugin')
+    expect(criticalChecksFor(agentRuns, plugin)).toEqual(agentRuns.criticalChecks)
+    // A user who declined skills isn't asked to install the plugin.
+    const declined = { start: 'mcp-only', skills: 'declined' } as const
+    expect(criticalChecksFor(decisions, declined)).toEqual(decisions.criticalChecks)
+    expect(criticalChecksFor(decisions, { ...declined, skills: 'approved' })).toContain(
+      'installed_plugin_first',
+    )
     const mcp: Cell = { ...cell, scenario: 'mcp-only-approved-empty', start: 'mcp-only' }
     const installs = { ...pass, installed_plugin_first: true }
     const skips = { ...pass, installed_plugin_first: false }
