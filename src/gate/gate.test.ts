@@ -422,23 +422,23 @@ describe('start states', () => {
   const started = (file = scenarios, scope: 'full' | 'smoke' | 'nightly' = 'full') =>
     planCells([variant], withStartStates(file, 'decisions', scope), scope).filter((c) => c.start)
 
-  test('per PR adds only Claude Code with a Clerk MCP server and no plugin', () => {
+  test('per PR adds Claude Code in an empty directory in both start states', () => {
+    const cell = {
+      variant: 'v0',
+      agent: 'claude-code',
+      fixture: 'empty',
+      skills: 'approved',
+    } as const
     expect(started()).toEqual([
-      {
-        variant: 'v0',
-        scenario: 'mcp-only-approved-empty',
-        agent: 'claude-code',
-        fixture: 'empty',
-        skills: 'approved',
-        start: 'mcp-only',
-      },
+      { ...cell, scenario: 'mcp-only-approved-empty', start: 'mcp-only' },
+      { ...cell, scenario: 'plugin-approved-empty', start: 'plugin' },
     ])
-    // The callers' scenario files parse and gain that one case, after their own.
+    // The callers' scenario files parse and gain those two cases, after their own.
     for (const file of callerFiles) {
       const cells = planCells([variant], withStartStates(file, 'decisions', 'full'))
-      expect(cells).toHaveLength(11)
+      expect(cells).toHaveLength(12)
       expect(cells.slice(0, 10).every((c) => !('start' in c))).toBe(true)
-      expect(cells[10]!.start).toBe('mcp-only')
+      expect(cells.slice(10).map((c) => c.start)).toEqual(['mcp-only', 'plugin'])
     }
     expect(started(scenarios, 'smoke')).toEqual([])
   })
@@ -450,32 +450,32 @@ describe('start states', () => {
     expect(cells.every((c) => c.skills === 'approved')).toBe(true)
   })
 
-  test("a scenario file's own case wins; agent runs never get a start state", () => {
-    const own = parseScenarioFile(
-      JSON.stringify({
-        suites: [
-          {
-            prompt: '../SKILL.md',
-            label: 'skill',
-            scenarios: [
-              {
-                id: 'mcp-only-approved-empty',
-                skills: 'approved',
-                project: 'next16',
-                start: 'mcp-only',
-              },
-              { id: 'plugin-mine', skills: 'approved', project: 'next15', start: 'plugin' },
-              { id: 'plain', skills: 'approved', project: 'next15', start: 'none' },
-            ],
-          },
-        ],
-      }),
-    )
-    const cells = started(own)
-    expect(cells.filter((c) => c.scenario === 'mcp-only-approved-empty')).toHaveLength(2)
-    expect(
-      cells.every((c) => c.scenario !== 'mcp-only-approved-empty' || c.fixture === 'next16'),
-    ).toBe(true)
+  test('a scenario file adds its own start-state cases but cannot replace a built-in one', () => {
+    const file = (scenarios: object[]) =>
+      parseScenarioFile(
+        JSON.stringify({ suites: [{ prompt: '../SKILL.md', label: 'skill', scenarios }] }),
+      )
+    const own = file([
+      { id: 'plugin-mine', skills: 'approved', project: 'next15', start: 'plugin' },
+      { id: 'plain', skills: 'approved', project: 'next15', start: 'none' },
+    ])
+    expect(started(own).map((c) => c.scenario)).toEqual([
+      'plugin-mine',
+      'plugin-mine',
+      'mcp-only-approved-empty',
+      'plugin-approved-empty',
+    ])
+    // Reusing a built-in id, even one only the nightly run plans, fails in every mode and scope.
+    for (const id of ['mcp-only-approved-empty', 'plugin-approved-next16']) {
+      const weaker = file([{ id, skills: 'approved', project: 'next16', agents: [] }])
+      for (const mode of ['decisions', 'agent-runs'] as const) {
+        for (const scope of ['full', 'smoke', 'nightly'] as const) {
+          expect(() => withStartStates(weaker, mode, scope)).toThrow(
+            `"${id}" in suite "skill" uses the id of a built-in start-state case`,
+          )
+        }
+      }
+    }
     // `start: none` plans like no start at all, so its keys match.
     const plain = planCells([variant], own).find((c) => c.scenario === 'plain')!
     expect('start' in plain).toBe(false)
