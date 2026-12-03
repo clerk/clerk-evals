@@ -155,9 +155,10 @@ describe.skipIf(!hasCli)('fake world', () => {
     const inside = start(mine)
     const outside = start(theirs)
     await new Promise((resolve) => setTimeout(resolve, 300))
-    const killed = run(mine, `pkill -f ${marker}`)
+    // The calling shell's command line matches too; it must survive, as with a real pkill.
+    const killed = run(mine, `pkill -f ${marker}; echo "pkill exited $?"`)
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(killed.status).toBe(0)
+    expect(killed.stdout.trim()).toBe('pkill exited 0')
     expect(inside.exitCode !== null || inside.signalCode !== null).toBe(true)
     expect(outside.exitCode === null && outside.signalCode === null).toBe(true)
     outside.kill()
