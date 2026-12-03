@@ -22,7 +22,7 @@ import fileReporter from '@/src/reporters/file'
 import { estimateCost } from '@/src/runners/shared'
 import { formatError } from '@/src/utils/error'
 
-const DEFAULT_MCP_URL = 'https://mcp.clerk.dev/mcp' // Zero-config default
+const DEFAULT_MCP_URL = 'https://mcp.clerk.com/mcp' // Zero-config default
 
 // CLI argument parsing
 const { values } = parseArgs({
