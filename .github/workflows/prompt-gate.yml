@@ -15,7 +15,8 @@
 #
 # Nightly mode (`scope: nightly`, from prompt-gate-nightly.yml): tests the target repository's
 # main prompts alone and compares them with the previous night, so agent or CLI upgrades that no
-# PR caused still get caught. The job fails on a regression.
+# PR caused still get caught. Cases with nothing new to test keep their last results instead of
+# running. The job fails on a regression.
 name: Prompt gate
 
 on:

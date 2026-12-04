@@ -2,11 +2,14 @@
 # setup prompt Docs ships. They catch drift that no PR caused, such as agent or CLI upgrades,
 # by comparing each run with the previous one. See src/gate/README.md.
 #
+# Each case reruns only when its prompt, agent, model, CLI, or harness changed since its last
+# results, so a night with no new release costs nothing.
+#
 # - Decision tests (tier 1) run nightly and on stable Clerk CLI releases, which test the released
 #   version. They use a fake world and create no Clerk apps.
 # - Agent runs (tier 2) create real accountless Clerk apps. They run nightly, on stable Clerk CLI
 #   releases, and by hand, but only when the PROMPT_AGENT_RUNS repository variable is `enabled`.
-#   Leave it off until eval apps are tagged for cleanup (clerk/cli#654 and clerk/clerk-evals#83).
+#   It's off: they cost hundreds of dollars a night, and Firegoat's scheduled evals cover them.
 name: Prompt gate nightly
 
 on:
