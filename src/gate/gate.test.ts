@@ -17,6 +17,7 @@ import {
   type Cell,
   type TrialResult,
   type Versions,
+  splitNightlyCells,
 } from './plan'
 import { nightlyVariants, planPrompts, sha256, type PromptVariant } from './prompts'
 import {
@@ -342,6 +343,36 @@ describe('reuse keys and nightly runs', () => {
     expect(nightlyKey(decisions, cell, SKILL)).not.toBe(
       nightlyKey(decisions, { ...cell, agent: 'codex' }, SKILL),
     )
+  })
+
+  test('nightly runs skip a case whose prompt, agent, model, CLI, and harness are unchanged', () => {
+    const codex = { ...cell, agent: 'codex' as const }
+    const fingerprint = (c: typeof cell, v = versions) => baselineKey(decisions, c, 'main-hash', v)
+    const keyOf = (c: typeof cell) => nightlyKey(decisions, c, SKILL)
+    const stored = (c: typeof cell, print?: string) => ({
+      key: keyOf(c),
+      ...(print ? { fingerprint: print } : {}),
+      results: [trial('main', 1)],
+    })
+    const baselines = new Map([
+      [keyOf(cell), stored(cell, fingerprint(cell))],
+      [keyOf(codex), stored(codex, fingerprint(codex))],
+    ])
+    const split = (v = versions, stores = baselines) =>
+      splitNightlyCells([cell, codex], stores, keyOf, (c) => fingerprint(c, v))
+
+    expect(split().run).toEqual([])
+    expect(split().carried).toEqual([...baselines.values()])
+    // A new Claude Code release reruns only Claude's cases.
+    const claudeUpgrade = {
+      ...versions,
+      agentVersions: { ...versions.agentVersions, 'claude-code': '9.9.9' },
+    }
+    expect(split(claudeUpgrade).run).toEqual([cell])
+    // A new CLI reruns every case.
+    expect(split({ ...versions, cliVersion: '9.9.9' }).run).toEqual([cell, codex])
+    // Results stored before fingerprints existed, or missing, rerun.
+    expect(split(versions, new Map([[keyOf(cell), stored(cell)]])).run).toEqual([cell, codex])
   })
 
   test('nightly variants test the base prompt as it is', () => {

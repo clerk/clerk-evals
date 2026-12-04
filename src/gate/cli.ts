@@ -24,6 +24,8 @@ import {
   planCells,
   resultsFor,
   shardsFor,
+  splitNightlyCells,
+  type Baseline,
   type Cell,
   type GateScope,
   type Shard,
@@ -54,6 +56,10 @@ export type GatePlan = {
   /** Reused base-branch results. */
   cached: TrialResult[]
   baselineKeys: Record<string, string>
+  /** Nightly runs: what produced each planned case's results, stored with its baseline. */
+  fingerprints?: Record<string, string>
+  /** Nightly runs: unchanged cases' last results, stored again so they stay reusable. */
+  carried?: Baseline[]
 }
 
 const [command = '', ...rest] = Bun.argv.slice(2)
@@ -252,15 +258,46 @@ async function prepare(): Promise<void> {
   }
   plan.versions = versions
   // Newest-first downloads mean the first file with the most trials for a key wins.
-  const baselines = new Map<string, TrialResult[]>()
+  const baselines = new Map<string, Baseline>()
   for (const file of values['baselines-dir'] ? jsonFiles(values['baselines-dir']) : []) {
-    const { key, results } = JSON.parse(readFileSync(file, 'utf8')) as {
-      key: string
-      results: TrialResult[]
-    }
-    if ((baselines.get(key)?.length ?? 0) < results.length) baselines.set(key, results)
+    const baseline = JSON.parse(readFileSync(file, 'utf8')) as Baseline
+    if ((baselines.get(baseline.key)?.results.length ?? 0) < baseline.results.length)
+      baselines.set(baseline.key, baseline)
   }
-  for (const cell of cells) {
+  if (scope === 'nightly') {
+    const fingerprintOf = (cell: Cell) =>
+      baselineKey(
+        mode,
+        cell,
+        prompts.variants.find((candidate) => candidate.id === cell.variant)!.main.sha256,
+        versions,
+      )
+    const { run, carried } = splitNightlyCells(
+      cells,
+      baselines,
+      (cell) =>
+        nightlyKey(
+          mode,
+          cell,
+          prompts.variants.find((candidate) => candidate.id === cell.variant)!.path,
+        ),
+      fingerprintOf,
+    )
+    plan.cells = run
+    plan.carried = carried
+    plan.fingerprints = Object.fromEntries(run.map((cell) => [cellKey(cell), fingerprintOf(cell)]))
+    if (!run.length) {
+      await writeFile(path.join(out, 'plan.json'), JSON.stringify(plan, null, 2))
+      await output({
+        decision: 'skip',
+        state: 'success',
+        description: 'No prompt, agent, model, CLI, or harness change since the last nightly run',
+        matrix: matrix([]),
+      })
+      return
+    }
+  }
+  for (const cell of plan.cells) {
     const variant = prompts.variants.find((candidate) => candidate.id === cell.variant)!
     const key =
       scope === 'nightly'
@@ -268,15 +305,17 @@ async function prepare(): Promise<void> {
         : baselineKey(mode, cell, variant.main.sha256, versions)
     plan.baselineKeys[cellKey(cell)] = key
     // Stored results belong to the test case, not to the variant id or scenario id they ran under.
-    plan.cached.push(...(baselines.get(key) ?? []).map((result) => ({ ...result, ...cell })))
+    plan.cached.push(
+      ...(baselines.get(key)?.results ?? []).map((result) => ({ ...result, ...cell })),
+    )
   }
-  const shards = shardsFor(mode, cells, () => initialTrials(mode, scope), plan.cached)
+  const shards = shardsFor(mode, plan.cells, () => initialTrials(mode, scope), plan.cached)
   await writeFile(path.join(out, 'plan.json'), JSON.stringify(plan, null, 2))
-  const reused = cells.filter((cell) => resultsFor(plan.cached, cell, 'main').length).length
+  const reused = plan.cells.filter((cell) => resultsFor(plan.cached, cell, 'main').length).length
   await output({
     decision: 'run',
     state: 'pending',
-    description: `Running ${cells.length} cases in ${shards.length} jobs${reused ? ` (reusing main for ${reused})` : ''}`,
+    description: `Running ${plan.cells.length} cases in ${shards.length} jobs${reused ? ` (reusing main for ${reused})` : ''}`,
     matrix: matrix(shards),
     verdict_key:
       scope === 'full'
@@ -391,9 +430,17 @@ async function decide(): Promise<void> {
     const key = plan.baselineKeys[cellKey(cell)]
     // Only fully completed base results are reusable; anything inconclusive reruns next time.
     if (!key || !main.length || main.some((result) => result.status !== 'completed')) continue
+    const baseline: Baseline = {
+      key,
+      fingerprint: plan.fingerprints?.[cellKey(cell)],
+      results: main.sort((a, b) => a.trial - b.trial),
+    }
+    await writeFile(path.join(out, 'baselines', `${key}.json`), JSON.stringify(baseline, null, 2))
+  }
+  for (const baseline of plan.carried ?? []) {
     await writeFile(
-      path.join(out, 'baselines', `${key}.json`),
-      JSON.stringify({ key, results: main.sort((a, b) => a.trial - b.trial) }, null, 2),
+      path.join(out, 'baselines', `${baseline.key}.json`),
+      JSON.stringify(baseline, null, 2),
     )
   }
   const summary = renderSummary({

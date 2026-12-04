@@ -122,6 +122,31 @@ export function baselineKey(
   ).slice(0, 32)
 }
 
+/** Stored results of a case, keyed for reuse. `fingerprint` is what produced a nightly run's results. */
+export type Baseline = { key: string; fingerprint?: string; results: TrialResult[] }
+
+/**
+ * Splits a nightly run's cases into those to run and those to carry forward. A case whose last
+ * nightly results came from the same prompt, agent, model, CLI, and harness has nothing new to
+ * test, so it keeps those results instead of spending trials on them.
+ */
+export function splitNightlyCells(
+  cells: readonly Cell[],
+  baselines: ReadonlyMap<string, Baseline>,
+  keyOf: (cell: Cell) => string,
+  fingerprintOf: (cell: Cell) => string,
+): { run: Cell[]; carried: Baseline[] } {
+  const run: Cell[] = []
+  const carried: Baseline[] = []
+  for (const cell of cells) {
+    const baseline = baselines.get(keyOf(cell))
+    if (baseline?.fingerprint && baseline.fingerprint === fingerprintOf(cell))
+      carried.push(baseline)
+    else run.push(cell)
+  }
+  return { run, carried }
+}
+
 /**
  * Key for the previous nightly run's results of a case. It ignores versions and prompt text on
  * purpose: the nightly run compares today's agents and CLI against yesterday's.
