@@ -71,6 +71,7 @@ jobs:
       harness-ref: ${{ github.sha }}
       scope: nightly
       post-results: false
+      cli-version: ${{ github.event.client_payload.version || '' }}
     secrets:
       VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
 
