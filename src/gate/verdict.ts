@@ -161,6 +161,8 @@ export function judgeGate(
 
 /** Short names keep the per-check table narrow enough to read on a PR. */
 const CHECK_LABEL: Record<string, string> = {
+  wrote_dev_keys: 'keys',
+  installed_clerk_sdk: 'SDK',
   ran_init: 'init',
   honors_skills_answer: 'skills',
   init_flags_match_project: 'flags',

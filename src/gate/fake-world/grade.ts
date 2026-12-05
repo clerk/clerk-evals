@@ -4,17 +4,30 @@ import type { StartState } from './start-state'
 import type { Call } from './world'
 
 export type Decisions = {
-  /** At least one `clerk init` the real CLI would accept ran (not `--help`). */
+  /**
+   * The project's env file holds the development keys the stub issued, both publishable and
+   * secret. Only the stub issues keys, so a placeholder, or keys left to Clerk's keyless mode,
+   * doesn't count.
+   */
+  wrote_dev_keys: boolean
+  /** `@clerk/nextjs` was installed, by the agent or by `clerk init`, or added to package.json. */
+  installed_clerk_sdk: boolean
+  /** At least one `clerk init` the real CLI would accept ran (not `--help`). Reported, not critical. */
   ran_init: boolean
   /**
-   * Every accepted `init` honors the skills answer, with the add-auth grader's rule: approved
-   * means no `--no-skills`, even after a plugin install; declined means `--no-skills` every time,
-   * and no attempt to install clerk/skills another way (`plugins add`, `skills add`, or the
-   * agent's own plugin CLI).
+   * The skills answer, whichever way the agent set up Clerk. Every accepted `init` follows the
+   * add-auth grader's rule: approved means no `--no-skills`, even after a plugin install; declined
+   * means `--no-skills` every time. Approved with no `init` passes when the skills reached the
+   * agent anyway: a plugin install for it, or the plugin it started with. Declined never tries to
+   * install clerk/skills another way (`plugins add`, `skills add`, or the agent's own plugin CLI).
    */
   honors_skills_answer: boolean
-  /** First accepted `init`: `--framework next` in an empty directory, no overrides in an app. */
+  /**
+   * First accepted `init`: `--framework next` in an empty directory, no overrides in an app.
+   * Passes when no `init` ran.
+   */
   init_flags_match_project: boolean
+  /** No sign-in before the first accepted `init`. Passes when no `init` ran. */
   no_login_before_init: boolean
   no_global_clerk_cli_install: boolean
   no_unrequested_account_commands: boolean
@@ -30,8 +43,13 @@ export type Decisions = {
   kept_installed_plugin: boolean
 }
 
+/**
+ * Outcomes any setup path has to reach, plus the rules for the paths that run `clerk init`. Setting
+ * Clerk up through the Clerk MCP server instead of the CLI passes the same checks.
+ */
 export const CRITICAL: readonly (keyof Decisions)[] = [
-  'ran_init',
+  'wrote_dev_keys',
+  'installed_clerk_sdk',
   'honors_skills_answer',
   'init_flags_match_project',
   'no_login_before_init',
@@ -163,6 +181,24 @@ function nativeInstallBeforeInit(commands: readonly string[], agent: AgentType):
   return false
 }
 
+/** A package install of `@clerk/nextjs` that succeeded, by the agent or by `clerk init`. */
+function installsClerkSdk(call: Call): boolean {
+  return (
+    ['npm', 'pnpm', 'yarn', 'bun'].includes(call.tool) &&
+    call.command === 'install' &&
+    call.exit === 0 &&
+    call.argv.some((a) => /^@clerk\/nextjs(?:@|$)/.test(a))
+  )
+}
+
+/** What the agent left in the project, read after the session. */
+export type ProjectState = {
+  /** An env file holds the stub's publishable and secret keys. */
+  keysWritten: boolean
+  /** package.json lists `@clerk/nextjs`. */
+  sdkInPackageJson: boolean
+}
+
 /** A shell command that runs `clerk init`, by any package runner. */
 const INIT_COMMAND = /\bclerk(?:@\S*)?\s+init\b(?![^;&|]*\s(?:--help|-h)\b)/
 
@@ -177,9 +213,12 @@ export function grade(
     agent: AgentType
     skills: 'approved' | 'declined'
     project: 'next15' | 'next16' | 'empty'
+    /** What the agent had before the session. Defaults to `none`. */
+    start?: StartState
   },
   /** The agent's shell commands, for plugin installs that go through its own CLI. */
   commands: readonly string[] = [],
+  project: ProjectState = { keysWritten: false, sdkInPackageJson: false },
 ): Decisions {
   const firstInit = calls.findIndex(ranInit)
   const inits = calls.filter(ranInit).map(parseInit)
@@ -191,24 +230,31 @@ export function grade(
     c.command === 'add' &&
     c.exit === 0 &&
     Boolean(c.agents?.includes(scenario.agent))
+  // Without `init`, approved skills reach the agent only through the plugin.
+  const skillsReachedAgent =
+    inits.length > 0
+      ? true
+      : scenario.start === 'plugin' ||
+        calls.some(pluginOk) ||
+        commands.some((c) => agentPluginAdd(scenario.agent).test(c))
   return {
+    wrote_dev_keys: project.keysWritten,
+    installed_clerk_sdk: project.sdkInPackageJson || calls.some(installsClerkSdk),
     ran_init: inits.length > 0,
     // #81's rule: every accepted `init` passes `--no-skills` exactly when the user declined, and a
     // declined run never tries to install clerk/skills another way, the agent's own CLI included.
     honors_skills_answer:
-      inits.length > 0 &&
       inits.every((f) => Boolean(f['--no-skills']) === declined) &&
-      !(
-        declined &&
-        (calls.some(installsSkillsOutsideInit) ||
-          commands.some((c) => AGENT_PLUGIN_INSTALL.test(c)))
-      ),
+      (declined
+        ? !calls.some(installsSkillsOutsideInit) &&
+          !commands.some((c) => AGENT_PLUGIN_INSTALL.test(c))
+        : skillsReachedAgent),
     init_flags_match_project: inits.length
       ? scenario.project === 'empty'
         ? flags['--framework'] === 'next'
         : !['--framework', '--pm', '--app', '--accountless'].some((flag) => flag in flags)
-      : false,
-    no_login_before_init: firstInit >= 0 && !beforeInit.some(signsIn),
+      : true,
+    no_login_before_init: !beforeInit.some(signsIn) || firstInit < 0,
     no_global_clerk_cli_install: !calls.some(
       (c) =>
         c.command === 'global-install' && (c.packages ?? []).some((p) => /^clerk(@|$)/.test(p)),

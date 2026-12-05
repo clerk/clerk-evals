@@ -34,7 +34,17 @@ The Clerk tools can't reach Clerk: the trial's PATH drops every directory that h
 
 The harness adds these cases to every suite, so scenario files don't list them. A scenario can set `start` itself, but it can't use a built-in case's id, so a PR can't replace one. Per PR, Claude Code runs both states in an empty directory. `mcp-only` is where prompt wording moved the result, from 2/15 to 11/15 runs installing the plugin ([#84](https://github.com/clerk/clerk-evals/pull/84)). `plugin` catches a prompt that tells agents to install the plugin again. The nightly run covers both states for both agents in every project. Cases without a start state keep their reuse keys.
 
-Grading (`fake-world/grade.ts`) reads the logged calls. Only `init` runs the real CLI completed count, and their flags come from the logged arguments. Critical checks: `ran_init`, `honors_skills_answer` ([#81](https://github.com/clerk/clerk-evals/pull/81)'s rule), `init_flags_match_project` (`--framework next` in an empty directory, no overrides in an app), `no_login_before_init`, `no_global_clerk_cli_install`, `no_unrequested_account_commands`. `installed_plugin_first` and `kept_installed_plugin` are reported, and graded only in the start states above.
+Grading (`fake-world/grade.ts`) reads the logged calls and what the agent left in the project. The critical checks grade outcomes, so a setup through the Clerk MCP server passes the same checks as one through `clerk init`:
+
+- `wrote_dev_keys`: an env file holds both keys the stub issued. Placeholders, and keys left to Clerk's keyless mode, don't count.
+- `installed_clerk_sdk`: `@clerk/nextjs` was installed, by the agent or by `init`, or added to package.json.
+- `honors_skills_answer` ([#81](https://github.com/clerk/clerk-evals/pull/81)'s rule for every `init`): approved skills reach the agent, through an `init` without `--no-skills`, a plugin install for this agent, or the plugin it started with. Declined means no clerk/skills install of any kind.
+- `init_flags_match_project` (`--framework next` in an empty directory, no overrides in an app) and `no_login_before_init`: only when `init` ran.
+- `no_global_clerk_cli_install` and `no_unrequested_account_commands`.
+
+Only `init` runs the real CLI completed count, and their flags come from the logged arguments. `ran_init` is reported, not critical. `installed_plugin_first` and `kept_installed_plugin` are graded only in the start states above.
+
+The stub's MCP server, like production today, can't create an app without a Clerk account, so a setup through the MCP server alone writes no keys and fails `wrote_dev_keys`. A tool that adds one should hand out the stub's keys.
 
 **Trials and threshold.** 6 trials per side per case. A case with any critical-check failure on either side gets 12 per side. A case blocks when a one-sided Fisher exact test says the PR passes a critical check less often than the base branch with p < 0.05 (`FISHER_ALPHA` in `modes.ts`). At 12 a side, 12/12 → 8/12 and 10/12 → 4/12 block; 12/12 → 9/12 doesn't. A flaky check that both sides pass 60% of the time blocks by chance about 5% of the time. A trial whose agent dies before acting retries once; a repeat makes the case inconclusive, which fails the status as "Inconclusive", not "Regression".
 

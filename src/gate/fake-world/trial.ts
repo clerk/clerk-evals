@@ -8,7 +8,7 @@ import type { AgentExecResult, AgentRunnerArgs, AgentType } from '@/src/interfac
 import { redact } from '../agent-runs/redact'
 import { MODELS } from '../modes'
 import { trialPrompt as buildTrialPrompt } from '../scenarios'
-import { grade, type Decisions } from './grade'
+import { grade, type Decisions, type ProjectState } from './grade'
 import type { StartState } from './start-state'
 import { createWorld, readCalls, readStubRequests, STUB_KEYS, type Call } from './world'
 
@@ -72,6 +72,30 @@ export function foreignClerkKeys(project: string): string[] {
   })
 }
 
+const ENV_FILES = ['.env', '.env.local', '.env.development', '.env.development.local']
+
+/**
+ * What the agent left in a project: whether an env file holds both keys the stub issued, and
+ * whether package.json lists the Clerk Next.js SDK.
+ */
+export function projectState(project: string): ProjectState {
+  const env = ENV_FILES.map((file) => path.join(project, file))
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n')
+  let sdkInPackageJson = false
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(project, 'package.json'), 'utf8'))
+    sdkInPackageJson = Boolean(
+      pkg.dependencies?.['@clerk/nextjs'] ?? pkg.devDependencies?.['@clerk/nextjs'],
+    )
+  } catch {}
+  return {
+    keysWritten: env.includes(STUB_KEYS.publishable_key) && env.includes(STUB_KEYS.secret_key),
+    sdkInPackageJson,
+  }
+}
+
 /** ` tools/call clerk_sdk_snippet`, from the start of an MCP request body. */
 function mcpCall(body = ''): string {
   const method = /"method"\s*:\s*"([^"]+)"/.exec(body)?.[1]
@@ -97,6 +121,8 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
   })
   let execution: AgentExecResult | undefined
   let clerkReached = false
+  // The workspace root, or the app `init` or the agent scaffolded in a folder under it.
+  let project: ProjectState = { keysWritten: false, sdkInPackageJson: false }
   const runner = (await import(`@/src/runners/agents/${input.agent}`)).default as (
     args: AgentRunnerArgs,
   ) => Promise<RunnerResult>
@@ -131,6 +157,11 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
             .map((e) => path.join(workDir, e.name)),
         ]
         clerkReached = projects.some((p) => foreignClerkKeys(p).length > 0)
+        const states = projects.map(projectState)
+        project = {
+          keysWritten: states.some((s) => s.keysWritten),
+          sdkInPackageJson: states.some((s) => s.sdkInPackageJson),
+        }
       },
     })
   } catch (error) {
@@ -167,8 +198,9 @@ export async function runTrial(input: TrialInput): Promise<TrialResult> {
     decisions: graded
       ? grade(
           calls,
-          { agent: input.agent, skills: input.skills, project: input.fixture },
+          { agent: input.agent, skills: input.skills, project: input.fixture, start: input.start },
           execution?.executedCommands ?? [],
+          project,
         )
       : undefined,
     calls: calls.map(({ tool, command, argv, exit, agents }) => ({
