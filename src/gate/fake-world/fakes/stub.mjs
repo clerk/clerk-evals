@@ -15,13 +15,21 @@ const log = (entry) =>
 
 // A stand-in for the Clerk MCP server (streamable HTTP, JSON responses, no sign-in), so an agent
 // with the Clerk plugin or a separately configured Clerk MCP server sees Clerk tools. Snippet tools
-// answer; account tools say a Clerk account is needed, as for a signed-out user.
+// answer; account tools, app creation included, say a Clerk account is needed, as for a signed-out
+// user. Production has no way to create an app without an account over MCP yet, so setting up
+// through the MCP server alone can't get keys here either. A tool that adds one should hand out
+// `stubKeys`, which the gate's `wrote_dev_keys` check looks for.
 const MCP_TOOLS = [
   ['list_clerk_sdk_snippets', 'List the Clerk SDK snippets available for a framework.', false],
   ['clerk_sdk_snippet', 'Get a Clerk SDK code snippet by its slug.', false],
   [
     'check_mcp_server',
     'Check whether an MCP server registered on a Clerk instance is discoverable.',
+    true,
+  ],
+  [
+    'create_application',
+    'Create an application with a development instance in the connected workspace. Returns its publishable keys; the secret key only encrypted to recipient_public_key.',
     true,
   ],
   ['list_applications', 'List the Clerk applications in your Clerk account.', true],
@@ -72,7 +80,7 @@ function mcp(req, body, res) {
       ? `Unknown tool: ${message.params?.name}`
       : tool.account
         ? "This tool needs a Clerk account. Sign in to the Clerk MCP server in your agent's MCP settings."
-        : 'Use `npx -y clerk@latest init` to set up Clerk in a project; it writes the SDK setup for your framework.'
+        : 'Next.js: install `@clerk/nextjs`, wrap the root layout in `<ClerkProvider>`, and export `clerkMiddleware()` from `proxy.ts` (`middleware.ts` before Next.js 16). Put the keys in `.env.local` as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.'
     return reply({ content: [{ type: 'text', text }], isError: !tool || tool.account })
   }
   if (message.method === 'ping') return reply({})

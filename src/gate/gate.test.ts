@@ -594,8 +594,9 @@ describe('start states', () => {
       links: {},
       reusedBaselines: 0,
     })
+    expect(summary).toContain('| Agent | keys | SDK | skills |')
     expect(summary).toContain('| no acct cmds | plugin | Transcripts |')
-    expect(summary).toMatch(/approved-next15 \| Claude \|( 1\/1 · 1\/1 \|){6} — \|/)
+    expect(summary).toMatch(/approved-next15 \| Claude \|( 1\/1 · 1\/1 \|){7} — \|/)
     expect(summary).toContain('3/12 · 12/12 ❌')
   })
 })

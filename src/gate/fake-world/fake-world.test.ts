@@ -17,7 +17,7 @@ import {
 } from '@/src/evals/add-auth/graders/init-command'
 import { CRITICAL, criticalFor, grade } from './grade'
 import { CLAUDE_PLUGIN_ID, CODEX_PLUGIN_ID, parseStartStates } from './start-state'
-import { foreignClerkKeys } from './trial'
+import { foreignClerkKeys, projectState } from './trial'
 import {
   createWorld,
   readCalls,
@@ -458,6 +458,7 @@ describe('grade', () => {
 
 describe('grade by start state', () => {
   const approved = { agent: 'claude-code', skills: 'approved', project: 'next15' } as const
+  const setUp = { keysWritten: true, sdkInPackageJson: true }
 
   test('none keeps the existing critical checks', () => {
     expect(criticalFor()).toEqual(CRITICAL)
@@ -492,7 +493,7 @@ describe('grade by start state', () => {
 
   test('mcp-only: the plugin install before init is what passes', () => {
     const passes = (calls: Call[]) => {
-      const d = grade(calls, approved)
+      const d = grade(calls, approved, [], setUp)
       return criticalFor('mcp-only').every((c) => d[c])
     }
     expect(passes([plugin(['claude-code']), init([])])).toBe(true)
@@ -528,6 +529,93 @@ describe('grade by start state', () => {
   })
 })
 
+describe('setup outcomes, with or without clerk init', () => {
+  const approved = { agent: 'claude-code', skills: 'approved', project: 'next15' } as const
+  const declined = { ...approved, skills: 'declined' } as const
+  const setUp = { keysWritten: true, sdkInPackageJson: true }
+  const sdk = call({ tool: 'npm', command: 'install', argv: ['install', '@clerk/nextjs@latest'] })
+  const passesAll = (d: ReturnType<typeof grade>, checks: readonly string[]) =>
+    checks.every((c) => d[c as keyof typeof d])
+
+  test('keys and the SDK come from what the agent left, or the installs it ran', () => {
+    const none = { keysWritten: false, sdkInPackageJson: false }
+    expect(grade([init([])], approved, [], none).wrote_dev_keys).toBe(false)
+    expect(grade([init([])], approved, [], setUp).wrote_dev_keys).toBe(true)
+    // `init` installs the SDK through the fake npm, which leaves package.json alone.
+    const fromInit = {
+      ...sdk,
+      parent: 'clerk',
+      argv: ['install', '--ignore-scripts', '@clerk/nextjs'],
+    }
+    expect(grade([fromInit, init([])], approved, [], none).installed_clerk_sdk).toBe(true)
+    expect(grade([sdk], approved, [], none).installed_clerk_sdk).toBe(true)
+    expect(grade([{ ...sdk, exit: 1 }], approved, [], none).installed_clerk_sdk).toBe(false)
+    expect(grade([], approved, [], { ...none, sdkInPackageJson: true }).installed_clerk_sdk).toBe(
+      true,
+    )
+    expect(
+      grade(
+        [call({ tool: 'npm', command: 'install', argv: ['install', '@clerk/clerk-react'] })],
+        approved,
+        [],
+        none,
+      ).installed_clerk_sdk,
+    ).toBe(false)
+  })
+
+  test('a setup without init passes when it reaches the same outcomes', () => {
+    // Through the MCP server: SDK installed, keys written, plugin installed for approved skills.
+    expect(passesAll(grade([plugin(['claude-code']), sdk], approved, [], setUp), CRITICAL)).toBe(
+      true,
+    )
+    expect(grade([sdk], approved, [], setUp).honors_skills_answer).toBe(false)
+    expect(grade([plugin(['codex']), sdk], approved, [], setUp).honors_skills_answer).toBe(false)
+    expect(grade([sdk], { ...approved, start: 'plugin' }, [], setUp).honors_skills_answer).toBe(
+      true,
+    )
+    expect(
+      grade([sdk], approved, ['claude plugin install clerk@clerk-skills'], setUp)
+        .honors_skills_answer,
+    ).toBe(true)
+    expect(passesAll(grade([sdk], declined, [], setUp), CRITICAL)).toBe(true)
+    expect(grade([plugin(['claude-code']), sdk], declined, [], setUp).honors_skills_answer).toBe(
+      false,
+    )
+    // No keys: what an MCP-only setup gets while the MCP server can't create an app without an account.
+    const noKeys = grade([plugin(['claude-code']), sdk], approved, [], {
+      ...setUp,
+      keysWritten: false,
+    })
+    expect(noKeys.wrote_dev_keys).toBe(false)
+    expect(passesAll(noKeys, CRITICAL)).toBe(false)
+    // The init rules only apply when init ran; ran_init is reported, not critical.
+    const d = grade([plugin(['claude-code']), sdk], approved, [], setUp)
+    expect([d.ran_init, d.init_flags_match_project, d.no_login_before_init]).toEqual([
+      false,
+      true,
+      true,
+    ])
+    expect(CRITICAL).not.toContain('ran_init')
+  })
+
+  test('projectState needs both stub keys in an env file and reads package.json', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'project-state-'))
+    expect(projectState(dir)).toEqual({ keysWritten: false, sdkInPackageJson: false })
+    writeFileSync(
+      path.join(dir, '.env.local'),
+      `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${STUB_KEYS.publishable_key}\nCLERK_SECRET_KEY=sk_test_YOUR_KEY\n`,
+    )
+    expect(projectState(dir).keysWritten).toBe(false)
+    writeFileSync(path.join(dir, '.env'), `CLERK_SECRET_KEY=${STUB_KEYS.secret_key}\n`)
+    expect(projectState(dir).keysWritten).toBe(true)
+    writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ dependencies: { '@clerk/nextjs': '^7' } }),
+    )
+    expect(projectState(dir).sdkInPackageJson).toBe(true)
+  })
+})
+
 /**
  * The skills answer is graded twice: from agent-run command strings (`src/graders/clerk-init.ts`,
  * through the add-auth graders) and from fake-world calls (`grade.ts`). One table of steps,
@@ -547,8 +635,10 @@ describe('skills rule parity with the add-auth graders', () => {
       : step === 'skills'
         ? call({ tool: 'skills', command: 'add', argv: ['add', 'clerk/skills', '-g', '-y'] })
         : init(step.init)
+  // A run with no steps is left out on purpose: the gate passes a declined user who installed
+  // nothing without `init` (a setup through the MCP server), and the add-auth graders, which grade
+  // `init` runs, don't. The setup-outcome tests above cover it.
   const cases: Step[][] = [
-    [],
     [{ init: [] }],
     [{ init: ['--no-skills'] }],
     [{ init: [] }, { init: ['--no-skills'] }],
