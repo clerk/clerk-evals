@@ -28,8 +28,7 @@ const noUnrequestedAccountCommands: Grader = async (_artifact, context) =>
   !commands(context).some((command) => unrequestedAccountCommandPattern.test(command))
 
 /**
- * The user's answer to the setup checklist's agent-skills item. The A/B always approves; the
- * pre-merge prompt gate also tests a user who declined.
+ * The user's answer to the setup checklist's agent-skills item. The A/B always approves.
  */
 export type SkillsAnswer = 'approved' | 'declined'
 

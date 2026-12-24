@@ -49,7 +49,3 @@ nextjs-prompt-ab-results.json.tmp
 nextjs-prompt-ab-claims/
 nextjs-prompt-ab-transcripts/
 .agent-temp/
-
-# Prompt eval gate local runs (claim files are credentials)
-prompt-gate-claims/
-prompt-gate-out/
